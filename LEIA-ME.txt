@@ -39,3 +39,11 @@ NUCLEOS E IAS
     Claude Sonnet -> explora hipoteses novas.   Gemini (melhor modelo disponivel na sua chave, escolhido automaticamente) -> refina os melhores robos.
     Ative definindo ANTHROPIC_API_KEY e/ou GEMINI_API_KEY (no Colab: Secrets). Nunca cole chaves em chats ou arquivos do repositorio.
     O painel mostra, por IA, quantas ideias enviou, quantas foram testadas e quantas passaram.
+
+MELHORIAS INSPIRADAS NO STRATEGYQUANT (dez/2026)
+  * HOLDOUT FINAL: os dados de 01/06/2026 em diante ficam intocados. Nenhuma etapa de geracao, aprendizado, ranking, escolha de lote ou robustez os enxerga.
+    So os finalistas (depois de passar na robustez) o veem, uma vez, com custo +50%. TESTE inedito agora vai de 01/07/2025 a 31/05/2026.
+  * MONTE CARLO mais forte: alem do embaralhamento, o robo precisa continuar lucrando sem os 5% maiores ganhos, pulando 10% das operacoes ao acaso e com spread +100%.
+  * CORRELACAO: um robo novo nao e salvo se a curva diaria dele for 80% ou mais parecida com a de um robo ja salvo que e melhor ou quase igual.
+  * O painel mostra a etapa HOLDOUT no funil.
+  Observacao: com o ouro caro, uma banca de US$100 pode nao ter margem para abrir cestas de grid. Por isso o holdout testa o mesmo lote nas bancas do funil.

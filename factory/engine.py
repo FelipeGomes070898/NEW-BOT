@@ -1,7 +1,7 @@
 """FABRICA DE ROBOS (estilo StrategyQuant) - XAUUSD M5, dados reais exportados do MT5 (HFM).
 Funil: gerar -> TREINO -> VALIDACAO -> CONTA (bancas US$100-1000, testa lotes 0,01-0,5; zerou=descarta, dobrou=aprimora) -> ROBUSTEZ -> META DIARIA.
 Spec de uma estrategia: {"fam","p":{...},"filters":[...],"tp","sl"}  (TP/SL em ATR14 M5, saida por tempo 48 barras)."""
-import glob, os, json, time, random, threading, itertools, math
+import glob, os, sys, json, time, random, threading, itertools, math
 from functools import lru_cache
 import numpy as np, pandas as pd
 
@@ -9,7 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 CSV = os.path.join(ROOT, "XAUUSD_M1.csv"); CACHE = os.path.join(HERE, "fact_out.npz")
 N_AHEAD = 48
 TPS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0]; SLS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
-PER = {"TREINO": ("2022-07-01", "2024-07-01"), "VALID": ("2024-07-01", "2025-07-01"), "TESTE": ("2025-07-01", "2027-01-01")}
+PER = {"TREINO": ("2022-07-01", "2024-07-01"), "VALID": ("2024-07-01", "2025-07-01"), "TESTE": ("2025-07-01", "2026-06-01"), "HOLDOUT": ("2026-06-01", "2027-01-01")}   # HOLDOUT: so os finalistas o veem, 1 vez, no fim do funil
 
 # ------------------------------------------------------------------ dados
 def load_m5():
@@ -28,7 +28,7 @@ class Data:
         self.O, self.H, self.L, self.C, self.S, self.A = (b[k].values for k in ["open", "high", "low", "close", "spread", "atr"])
         self.idx = b.index; self.hr = b.index.hour.values; self.mi = b.index.minute.values
         self.bounds = {k: (int(self.idx.searchsorted(pd.Timestamp(a))), int(self.idx.searchsorted(pd.Timestamp(z)))) for k, (a, z) in PER.items()}
-        self.tv = (self.bounds["TREINO"][0], self.bounds["VALID"][1])
+        self.tv = (self.bounds["TREINO"][0], self.bounds["VALID"][1]); self.dev = self.bounds["HOLDOUT"][0]   # tudo que e "periodo todo" para decidir/aprender para antes do holdout
         self._outcomes()
         self._filters()
 
@@ -487,6 +487,29 @@ def tick_gate(spec):
     ok = tk["n"] >= 8 and tk["pnl"] > 0 and (bp is None or tk["pnl"] >= 0.4 * bp) and tk["worst"] > -0.6 * CFG["bank"]
     return ok, tk, bp
 
+def mc_checks(arr, rs, un):
+    """Monte Carlo estilo StrategyQuant: (1) 'e se' sem os maiores ganhos, (2) pular operacoes ao acaso. Se o lucro depende de poucos trades ou some quando algumas operacoes nao acontecem, o robo e frágil"""
+    a = np.asarray(arr, dtype=float); n = len(a)
+    if n < 10: return [("sem os maiores ganhos", False, "poucas operações"), ("pular 10% das operações", False, "poucas operações")]
+    k = max(1, int(0.05 * n)); wo = float(np.sort(a)[:-k].sum())
+    sk = [a[rs.random(n) > 0.10].sum() for _ in range(300)]; p5 = float(np.percentile(sk, 5))
+    return [(f"sem os {k} maiores ganhos", wo > 0, f"{wo:+.1f}{un}"), ("pular 10% das operações", p5 > 0, f"pior 5%: {p5:+.1f}{un}")]
+
+def holdout_check(spec, lot, bank0):
+    """HOLDOUT FINAL: periodo mais recente que NENHUMA etapa de geracao, aprendizado, ranking ou escolha de lote viu. Cada finalista o enxerga uma unica vez, com custo +50%.
+    Testa o MESMO lote nas bancas do funil (da menor para a maior): com o ouro caro, uma banca de US$100 pode nao ter margem para abrir as cestas; o robo passa se lucrar em alguma banca"""
+    d = data(); lo, hi = d.bounds["HOLDOUT"]
+    if "grid" in spec: s_ = stats(grid_R(grid_run(spec, lo, hi, stress=0.5))); mn = 12; runs = grid_run(spec, lo, hi)
+    else: sq = sequential(trades(spec, lo, hi, 0.5)); s_ = stats(sq[:, 1]) if len(sq) else stats(np.array([])); mn = 20; runs = None
+    acc = None
+    for bk in [b for b in CFG["banks"] if b >= bank0]:
+        a_ = grid_account(spec, lo, hi, bk, lot, runs) if runs is not None else account(spec, lo, hi, bk, lot)
+        if a_["trades"] >= mn // 2 and not a_["ruined"] and a_["final"] > bk: acc = dict(a_, bank=bk); break
+        last = dict(a_, bank=bk)
+    ok = s_["n"] >= mn and s_["R"] > 0 and acc is not None
+    a_ = acc or last
+    return ok, f"{s_['n']} ops (mín {mn}) | {s_['R']:+.3f}R com custo +50% | banca US${a_['bank']} lote {lot} → US${a_['final']} ({a_['trades']} ops executadas)" + ("" if acc else " (sem lucro/margem em nenhuma banca)"), dict(n=s_["n"], R=s_["R"], final=a_["final"], bank=a_["bank"])
+
 def evaluate_grid(spec, rng, improve=True):
     st = []; d = data()
     gtr = grid_run(spec, *d.bounds["TREINO"]); t = stats(grid_R(gtr))
@@ -515,17 +538,20 @@ def evaluate_grid(spec, rng, improve=True):
     good = sum(1 for _ in range(8) if grid_tv(mutate(spec, rng))["R"] > 0); checks.append(("vizinhança", good >= 5, f"{good}/8 vizinhas positivas"))
     tr = grid_run(spec, *d.tv); pn = np.array([x[1] for x in tr]) if tr else np.array([0.0]); rs = np.random.default_rng(1)
     p5 = float(np.percentile([rs.choice(pn, len(pn)).sum() for _ in range(400)], 5)); checks.append(("Monte Carlo", p5 > 0, f"pior 5%: US${p5:+.1f}"))
-    fa = grid_account(spec, 0, d.n, bank0, lot); checks.append(("pior flutuante < banca", fa["worst_float"] > -bank0, f"US${fa['worst_float']} (lote {lot})"))
-    full = grid_run(spec, 0, d.n); wins = tot = 0
+    checks += mc_checks(pn, rs, "US$"); s2 = grid_tv(spec, stress=1.0); checks.append(("spread +100%", s2["R"] > 0, f"{s2['R']:+.3f}R"))
+    fa = grid_account(spec, 0, d.dev, bank0, lot); checks.append(("pior flutuante < banca", fa["worst_float"] > -bank0, f"US${fa['worst_float']} (lote {lot})"))
+    full = grid_run(spec, 0, d.dev); wins = tot = 0
     if full:
         yrs = pd.Series([x[1] for x in full], index=d.idx[[x[0] for x in full]]); g = yrs.groupby(pd.Grouper(freq="6MS")).agg(["sum", "count"]); g = g[g["count"] >= 10]; tot = len(g); wins = int((g["sum"] > 0).sum())
     checks.append(("walk-forward 6m", tot >= 4 and wins / tot >= 0.6, f"{wins}/{tot} janelas positivas"))
-    te = grid_run(spec, *d.bounds["TESTE"]); o = stats(grid_R(te)); checks.append(("TESTE inédito", o["n"] >= 25 and o["R"] > 0, f"{o['n']} cestas | {o['R']:+.3f}R"))
+    te = grid_run(spec, *d.bounds["TESTE"]); o = stats(grid_R(te)); checks.append(("TESTE inédito", o["n"] >= 16 and o["R"] > 0, f"{o['n']} cestas | {o['R']:+.3f}R"))
     checks.append(("conta zerou no período todo", not fa["ruined"], "não zerou" if not fa["ruined"] else "ZEROU"))
     checks.append(("lucro mínimo", fa["daily"] >= CFG["min_robust_daily"] and fa["trades"] >= CFG["min_robust_trades"], f"US${fa['daily']}/dia · {fa['trades']} cestas (mín US${CFG['min_robust_daily']}/dia e {CFG['min_robust_trades']})"))
     ok = all(c[1] for c in checks); st.append(("ROBUSTEZ", ok, " · ".join(f"{n}: {'✔' if k else '✘'} {tx}" for n, k, tx in checks), dict(checks=checks)))
     if not ok: return st, spec, "descartado: falhou na robustez"
-    tab, bestb = bank_table(spec, 0, d.n); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
+    h_ok, h_txt, h_x = holdout_check(spec, lot, bank0); st.append(("HOLDOUT", h_ok, h_txt, h_x))
+    if not h_ok: return st, spec, "descartado: reprovou no holdout final"
+    tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
     accT = account(spec, *d.bounds["TESTE"], bestb["bank"], bestb["lot"]); vale = bool(bestb["daily"] * hc >= CFG["min_save_daily"] and not accT["ruined"] and accT["final"] > 1.05 * bestb["bank"] and accT["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["dstat"]["pos"] > 1.5 * bestb["dstat"]["neg"])
     q_ok, q = quality_gate(spec); vale = vale and q_ok; ok = ok and q_ok
     st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
@@ -535,7 +561,7 @@ def evaluate_grid(spec, rng, improve=True):
     return st, spec, ("APROVADO: bateu a meta" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
 
 # ------------------------------------------------------------------ funil
-CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.55, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=100.0, banks=[100, 250, 500, 1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=1.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05)
+CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.55, q_folds=4, min_save_daily=1.0, corr_max=0.8, max_save_dd=30.0, start=100.0, bank=100.0, banks=[100, 250, 500, 1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=1.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05)
 
 def evaluate(spec, rng, improve=True):
     """devolve lista de etapas [(nome, ok, texto, extra)], spec final e veredito"""
@@ -572,16 +598,19 @@ def evaluate(spec, rng, improve=True):
     nbs = [mutate(spec, rng) for _ in range(10)]; good = sum(1 for c in nbs if tv_stats(c)["R"] > 0); checks.append(("vizinhança", good >= 6, f"{good}/10 vizinhas positivas"))
     seq = sequential(trades(spec, *d.tv)); rr = seq[:, 1] if len(seq) else np.array([0.0]); rs = np.random.default_rng(1)
     mc = [rs.choice(rr, len(rr)).sum() for _ in range(400)]; p5 = float(np.percentile(mc, 5)); checks.append(("Monte Carlo", p5 > 0, f"pior 5%: {p5:+.1f}R"))
-    full = sequential(trades(spec, 0, d.n)); wins = 0; tot = 0
+    checks += mc_checks(rr, rs, "R"); s2 = tv_stats(spec, stress=1.0); checks.append(("spread +100%", s2["R"] > 0, f"{s2['R']:+.3f}R"))
+    full = sequential(trades(spec, 0, d.dev)); wins = 0; tot = 0
     if len(full):
         yrs = pd.Series(full[:, 1], index=d.idx[full[:, 0].astype(int)]); g = yrs.groupby(pd.Grouper(freq="6MS")).agg(["sum", "count"]); g = g[g["count"] >= 15]; tot = len(g); wins = int((g["sum"] > 0).sum())
     checks.append(("walk-forward 6m", tot >= 4 and wins / tot >= 0.6, f"{wins}/{tot} janelas positivas"))
-    te = sequential(trades(spec, *d.bounds["TESTE"])); o = stats(te[:, 1]) if len(te) else stats(np.array([])); checks.append(("TESTE inédito", o["n"] >= 40 and o["R"] > 0, f"{o['n']} trades | {o['R']:+.3f}R"))
-    fa0 = account(spec, 0, d.n, bank0, lot); checks.append(("conta zerou no período todo", not fa0["ruined"], "não zerou" if not fa0["ruined"] else "ZEROU"))
+    te = sequential(trades(spec, *d.bounds["TESTE"])); o = stats(te[:, 1]) if len(te) else stats(np.array([])); checks.append(("TESTE inédito", o["n"] >= 26 and o["R"] > 0, f"{o['n']} trades | {o['R']:+.3f}R"))
+    fa0 = account(spec, 0, d.dev, bank0, lot); checks.append(("conta zerou no período todo", not fa0["ruined"], "não zerou" if not fa0["ruined"] else "ZEROU"))
     checks.append(("lucro mínimo", fa0["daily"] >= CFG["min_robust_daily"] and fa0["trades"] >= CFG["min_robust_trades"], f"US${fa0['daily']}/dia · {fa0['trades']} trades"))
     ok = all(c[1] for c in checks); st.append(("ROBUSTEZ", ok, " · ".join(f"{n}: {'✔' if k else '✘'} {t}" for n, k, t in checks), dict(checks=checks)))
     if not ok: return st, spec, "descartado: falhou na robustez"
-    tab, bestb = bank_table(spec, 0, d.n); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
+    h_ok, h_txt, h_x = holdout_check(spec, lot, bank0); st.append(("HOLDOUT", h_ok, h_txt, h_x))
+    if not h_ok: return st, spec, "descartado: reprovou no holdout final"
+    tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
     accT = account(spec, *d.bounds["TESTE"], bestb["bank"], bestb["lot"]); vale = bool(bestb["daily"] * hc >= CFG["min_save_daily"] and not accT["ruined"] and accT["final"] > 1.05 * bestb["bank"] and accT["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["dstat"]["pos"] > 1.5 * bestb["dstat"]["neg"])
     q_ok, q = quality_gate(spec); vale = vale and q_ok; ok = ok and q_ok
     st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
@@ -678,7 +707,7 @@ def eval_task(spec, seed): return evaluate(spec, random.Random(seed))
 class Factory:
     def __init__(self, workers=10, procs=0):
         self.procs = procs; self.total = os.cpu_count() or 1; self.cores = max(1, min(procs or 1, self.total)); self.cv = threading.Condition(); self.busy = 0; self.org = {}; self.ai = {}; self.seen = set(); self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
-        self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0); self.hall = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
+        self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, holdout=0, meta=0); self.hall = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
     def learn_update(self, spec, t0):
@@ -786,7 +815,7 @@ class Factory:
             for nm, ok, txt, extra in stages:
                 if "eq" in extra: S["eq"] = extra["eq"]; S["balance"] = extra["final"]
                 S["stages"].append(dict(name=nm, ok=ok, text=txt))
-                key = {"TREINO": "treino", "VALIDAÇÃO": "valid", "CONTA": "conta", "ROBUSTEZ": "robustos", "META DIÁRIA": "meta", "APROVEITAR": ""}.get(nm)
+                key = {"TREINO": "treino", "VALIDAÇÃO": "valid", "CONTA": "conta", "ROBUSTEZ": "robustos", "HOLDOUT": "holdout", "META DIÁRIA": "meta", "APROVEITAR": ""}.get(nm)
                 with self.lock:
                     if ok and key: self.counts[key] += 1
                     if nm == "CONTA" and extra.get("doubled"): self.counts["dobrou"] += 1
@@ -804,6 +833,26 @@ class Factory:
     def dna(spec):
         g = spec.get("grid") or {}; return (spec["fam"], spec.get("fam2"), tuple(sorted(spec.get("filters", []))), g.get("mode") or ("grid" if g else "simples"))
 
+    _dser = {}
+    def daily_series(self, spec):
+        """PnL diario do robo no periodo de desenvolvimento (antes do holdout), para medir correlacao entre robos"""
+        import quality
+        d = data(); idx, pnl = quality.series(spec, d, sys.modules[__name__], 0.0); days = d.idx[:d.dev].normalize().unique()
+        if len(idx) == 0: return np.zeros(len(days))
+        return pd.Series(pnl, index=d.idx[idx].normalize()).groupby(level=0).sum().reindex(days, fill_value=0.0).values
+
+    def too_correlated(self, rec, others):
+        """True se a curva diaria do robo novo for parecida demais (>= corr_max) com a de um robo ja salvo que e melhor ou quase igual"""
+        a = self.daily_series(rec["spec"])
+        for o in others:
+            key = json.dumps(o["spec"], sort_keys=True, default=str)
+            if key not in self._dser: self._dser[key] = self.daily_series(o["spec"])
+            b = self._dser[key]
+            if a.std() > 0 and b.std() > 0:
+                c = float(np.corrcoef(a, b)[0, 1])
+                if c >= CFG["corr_max"] and rec["daily"] <= o["daily"] * 1.2: return o["rid"], c
+        return None
+
     def save(self, rec):
         try:
             same = []
@@ -811,6 +860,12 @@ class Factory:
                 try: o = json.load(open(f_, encoding="utf-8")); same.append(o) if self.dna(o["spec"]) == self.dna(rec["spec"]) else None
                 except Exception: pass
             if len(same) >= 2 and rec["daily"] <= min(o["daily"] for o in same) * 1.2: self.log(-1, "veredito", f"#{rec['rid']} é parecido com robôs já salvos (mesmo DNA): não salvo, só o melhor de cada ideia fica"); return
+            allsaved = []
+            for f_ in glob.glob(os.path.join(HERE, "aprovados", "*.json")):
+                try: allsaved.append(json.load(open(f_, encoding="utf-8")))
+                except Exception: pass
+            tc = self.too_correlated(rec, allsaved) if allsaved else None
+            if tc: self.log(-1, "veredito", f"#{rec['rid']} tem curva diária {tc[1]:.0%} correlacionada com o robô #{tc[0]} (já salvo e melhor ou igual): não salvo"); return
             d = os.path.join(HERE, "aprovados"); os.makedirs(d, exist_ok=True)
             json.dump(rec, open(os.path.join(d, f"{'META' if rec['meta'] else 'robusto'}_{rec['rid']}.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
             import export_mq5; open(os.path.join(export_mq5.MT5, "Include", "FactoryCore.mqh"), "w", encoding="utf-8-sig").write(export_mq5.CORE)
