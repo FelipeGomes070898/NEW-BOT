@@ -1,9 +1,9 @@
-# ticks reais: grandes demais para o GitHub (limite de 100 MB por arquivo)
-01_DATA/RAW_TICKS/
-01_DATA/RAW_CANDLES/
-01_DATA/PROCESSED/
+# segredos: NUNCA versionar
+factory/telegram.json
+*.env
+# gerados em execucao
+factory/aprovados/
+factory/mt5_out/
+factory/server.log
 __pycache__/
-.pytest_cache/
-*.sqlite-wal
-*.sqlite-shm
-*.csv.bak
+*.pyc
