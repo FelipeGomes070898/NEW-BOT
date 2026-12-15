@@ -32,14 +32,14 @@ def _json_list(txt):
     return json.loads(txt[txt.index("["):txt.rindex("]") + 1])
 
 def _prompt(F, role, n=8):
-    fams = {k: {p: [a, z] for p, (a, z, t) in v.items()} for k, v in engine.FAMS.items()}
-    filt = [k for k in engine.data().F if k != "sem filtro"]
+    fams = {k: {p: [a, z] for p, (a, z, t) in engine.FAMS[k].items()} for k in engine.sel_fams()}
+    filt = engine.sel_filters(); gm = {"only": " Use SEMPRE o campo grid.", "never": " NAO use o campo grid."}.get(engine.grid_mode(), "")
     with F.lock: elite = [dict(R=round(float(r), 3), spec=sp) for r, sp in F.elite[:6]]; hall = [h["name"] for h in F.hall[-5:]]; cnt = dict(F.counts)
     ctx = f"Situacao da fabrica: {json.dumps(cnt)}. Aprendizado: {json.dumps(F.learn_view())}. Melhores no treino: {json.dumps(elite, default=str)}. Ja aprovados: {hall}."
     task = ("EXPLORE: proponha hipoteses NOVAS e diversas, longe das ja testadas; combine familias e filtros de formas incomuns." if role == "claude"
             else "REFINE: proponha variacoes dos MELHORES robos acima, corrigindo fraquezas provaveis (overfitting, horarios ruins, stop/alvo desbalanceados).")
     return (f"Voce ajuda a gerar estrategias de trading para XAUUSD M5. Responda SOMENTE um JSON (lista de {n} objetos) com campos fam, p, filters, tp, sl (e opcional grid). "
-            f"Familias e faixas de parametros: {json.dumps(fams)}. Filtros permitidos (0 a 2): {filt}. tp em {engine.TPS}, sl em {engine.SLS}. {task} {ctx} "
+            f"Familias e faixas de parametros: {json.dumps(fams)}. Filtros permitidos (0 a 2): {filt}. tp em {engine.sel_tps()}, sl em {engine.sel_sls()}.{gm} {task} {ctx} "
             "Voce apenas propoe: cada ideia sera testada em dados historicos reais e voce nao aprova nada.")
 
 def ask_claude(F):

@@ -24,6 +24,13 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path in ("/", "/index.html"): return self.send(200, open(os.path.join(HERE, "static", "index.html"), "rb").read(), "text/html")
         if u.path == "/api/state": return self.send(200, json.dumps(F.snapshot(int(q.get("since", ["0"])[0])), default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+        if u.path == "/api/options":
+            groups = {"Indicadores e gatilhos": list(engine.FAMS), "Filtros (horário, sessão, tendência, volatilidade)": [k for k in engine.data().F if k != "sem filtro"]}
+            return self.send(200, json.dumps(dict(groups=groups, tps=engine.TPS, sls=engine.SLS, sel=engine.SEL), ensure_ascii=False))
+        if u.path == "/api/sel":
+            try: engine.set_selection(json.loads(q.get("json", ["{}"])[0])); F.log(-1, "veredito", "seleção da pesquisa: " + ("AUTOMÁTICA (tudo + aprendizado)" if engine.SEL["auto"] else f"manual: {len(engine.sel_fams())} gatilhos, {len(engine.sel_filters())} filtros, TP {engine.sel_tps()}, SL {engine.sel_sls()}, grid {engine.grid_mode()}"))
+            except Exception as e: return self.send(400, json.dumps({"erro": type(e).__name__}))
+            return self.send(200, "{}")
         if u.path == "/api/set":
             if "pace" in q: F.pace = max(0.0, float(q["pace"][0]))
             if "paused" in q: F.paused = q["paused"][0] == "1"

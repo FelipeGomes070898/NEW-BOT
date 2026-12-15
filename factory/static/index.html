@@ -48,6 +48,13 @@ button,input{pointer-events:auto}
  </div>
  <div class="left">
   <div class="g"><h2>Funil de filtros (acumulado)</h2><div class="fun" id="fun"></div></div>
+  <div class="g"><h2>🎛 O que pesquisar</h2><div class="warn" style="line-height:1.7">
+   <label><input type="radio" name="selm" value="auto" checked onchange="selUi()"> <b style="color:#e2e8f0">Automático</b> (usa tudo e o aprendizado escolhe)</label> · <label><input type="radio" name="selm" value="man" onchange="selUi()"> <b style="color:#e2e8f0">Manual</b></label>
+   <div id="selbox" style="display:none;margin-top:6px"><div id="selgroups" style="max-height:170px;overflow-y:auto"></div>
+    <div>alvo (TP): <span id="seltp"></span></div><div>stop (SL): <span id="selsl"></span></div>
+    <div>grid: <select id="selgrid" style="background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px"><option value="auto">automático</option><option value="only">só grid</option><option value="never">sem grid</option></select>
+    <button class="btn" onclick="selAll(1)">marcar tudo</button> <button class="btn" onclick="selAll(0)">limpar</button> <button class="btn on" onclick="selApply()">aplicar</button></div>
+    <div style="margin-top:4px">Nada marcado numa lista = automático para aquela lista. O timeframe é M5 (o motor e os EAs exportados são M5).</div></div></div></div>
   <div class="g"><h2>🤖 Duas IAs (só propõem; o funil estatístico aprova)</h2><div id="ai" class="warn" style="line-height:1.6">carregando…</div></div>
   <div class="g"><h2>🧠 Aprendizado (horas e famílias que dão certo)</h2><div id="learn" class="warn" style="line-height:1.5">juntando dados…</div></div>
   <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>Robô selecionado <span class="warn">(clique num operador)</span></h2><div class="sel" id="sel">Clique em um operador na sala.</div></div>
@@ -152,6 +159,18 @@ function drawBig(st){const x=bigC.getContext('2d'),c=st.counts;x.fillStyle='#050
 function showSel(i){selected=i;const s=state&&state.slots[i];if(!s||s.state==='idle'){return}
  document.getElementById('sel').innerHTML=`<b>#${s.rid}</b> ${s.name}<br>`+(s.stages||[]).map(a=>`<span class="chip c${a.ok?1:0}">${a.name}</span> ${a.text}<br>`).join('')+`<br><b style="color:#fbbf24">${s.verdict||'em teste…'}</b>`}
 async function poll(){try{const r=await fetch('/api/state?since='+last);applyState(await r.json())}catch(e){}setTimeout(poll,600)}
+
+let OPT=null;
+async function selInit(){try{OPT=await (await fetch('/api/options')).json()}catch(e){return}
+ const g=document.getElementById('selgroups');g.innerHTML=Object.entries(OPT.groups).map(([t,l],gi)=>`<div style="margin:3px 0"><b style="color:#e2e8f0">${t}</b><br>`+l.map(n=>`<label style="display:inline-block;margin:1px 6px 1px 0"><input type="checkbox" class="selchk" data-g="${gi}" value="${n}"> ${n}</label>`).join('')+'</div>').join('');
+ document.getElementById('seltp').innerHTML=OPT.tps.map(v=>`<label style="margin-right:6px"><input type="checkbox" class="seltp" value="${v}"> ${v}</label>`).join('');
+ document.getElementById('selsl').innerHTML=OPT.sls.map(v=>`<label style="margin-right:6px"><input type="checkbox" class="selsl" value="${v}"> ${v}</label>`).join('')}
+function selUi(){const man=document.querySelector('input[name=selm]:checked').value==='man';document.getElementById('selbox').style.display=man?'block':'none';if(!man)selApply()}
+function selAll(v){document.querySelectorAll('.selchk,.seltp,.selsl').forEach(c=>c.checked=!!v)}
+function selApply(){const man=document.querySelector('input[name=selm]:checked').value==='man',gs=Object.values(OPT.groups),pick=gi=>[...document.querySelectorAll('.selchk')].filter(c=>c.checked&&+c.dataset.g===gi).map(c=>c.value);
+ const d={auto:!man,fams:pick(0),filters:pick(1),tps:[...document.querySelectorAll('.seltp')].filter(c=>c.checked).map(c=>+c.value),sls:[...document.querySelectorAll('.selsl')].filter(c=>c.checked).map(c=>+c.value),grid:document.getElementById('selgrid').value};
+ fetch('/api/sel?json='+encodeURIComponent(JSON.stringify(d)))}
+selInit();
 function setp(v){fetch('/api/set?pace='+v);document.querySelectorAll('.btn').forEach(b=>b.classList.remove('on'))}
 function pause(){const p=!(state&&state.paused);fetch('/api/set?paused='+(p?1:0));document.getElementById('bp').textContent=p?'▶ continuar':'⏸ pausar'}
 function pick(e){mouse.x=e.clientX/innerWidth*2-1;mouse.y=-(e.clientY/innerHeight)*2+1;ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(scene.children,true).find(h=>h.object.userData.slot!==undefined);return hit?hit.object.userData.slot:null}

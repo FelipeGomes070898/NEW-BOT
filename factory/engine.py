@@ -288,6 +288,32 @@ def tv_stats(spec, stress=0.0):
     tr = sequential(trades(spec, *data().tv, stress=stress)); return stats(tr[:, 1]) if len(tr) else stats(np.array([]))
 
 # ------------------------------------------------------------------ geracao / mutacao
+# ------------------------------------------------------------------ selecao do que pesquisar (painel). auto=True: usa tudo e deixa o aprendizado escolher
+SEL = dict(auto=True, fams=None, filters=None, tps=None, sls=None, grid="auto")
+def _allowed(key, universe):
+    if SEL["auto"] or not SEL.get(key): return list(universe)
+    a = [u for u in universe if u in set(SEL[key])]; return a or list(universe)
+def sel_fams(): return _allowed("fams", FAMS)
+def sel_filters(): return _allowed("filters", [k for k in data().F if k != "sem filtro"])
+def sel_tps(): return _allowed("tps", TPS)
+def sel_sls(): return _allowed("sls", SLS)
+def grid_mode(): return "auto" if SEL["auto"] else SEL.get("grid", "auto")
+def set_selection(d):
+    """valida e aplica a selecao vinda do painel"""
+    SEL["auto"] = bool(d.get("auto", True)); SEL["grid"] = d.get("grid", "auto") if d.get("grid") in ("auto", "only", "never") else "auto"
+    SEL["fams"] = [f for f in d.get("fams") or [] if f in FAMS] or None
+    SEL["filters"] = [f for f in d.get("filters") or [] if f in data().F and f != "sem filtro"] or None
+    SEL["tps"] = [float(x) for x in d.get("tps") or [] if float(x) in TPS] or None
+    SEL["sls"] = [float(x) for x in d.get("sls") or [] if float(x) in SLS] or None
+def spec_ok(spec):
+    """True se a estrategia obedece a selecao atual (em modo automatico tudo vale)"""
+    if SEL["auto"]: return True
+    if spec["fam"] not in sel_fams() or (spec.get("fam2") and spec["fam2"] not in sel_fams()): return False
+    if any(f not in sel_filters() for f in spec.get("filters", [])): return False
+    if spec["tp"] not in sel_tps() or spec["sl"] not in sel_sls(): return False
+    g = grid_mode(); has = "grid" in spec
+    return not ((g == "only" and not has) or (g == "never" and has))
+
 def rand_params(fam, rng):
     p = {}
     for k, (a, z, t) in FAMS[fam].items():
@@ -296,16 +322,18 @@ def rand_params(fam, rng):
     return p
 
 def rand_spec(rng, fam=None, filters=None, tp=None, sl=None, grid=None, hours=None):
-    fam = fam or rng.choice(list(FAMS)); p = rand_params(fam, rng)
+    fam = fam or rng.choice(sel_fams()); p = rand_params(fam, rng)
     if fam == "ema_cross": p["b"] = max(p["b"], p["a"] + 3)
     if fam == "macd_hist" or fam == "macd_zero": p["s"] = max(p["s"], p["f"] + 3)
-    names = [k for k in data().F if k != "sem filtro"]; nf = rng.choice([0, 1, 1, 2]); fl = sorted(rng.sample(names, nf)) if filters is None else filters
-    s = dict(fam=fam, p=p, filters=fl, tp=tp or rng.choice(TPS), sl=sl or rng.choice(SLS))
-    if (rng.random() < 0.35) if grid is None else grid: s["grid"] = rand_grid(rng)
-    if s.get("grid", {}).get("mode") == "v2" and fam != "gridrsi" and rng.random() < 0.5: s["fam"] = "gridrsi"; s["p"] = rand_params("gridrsi", rng)
+    names = sel_filters(); nf = min(rng.choice([0, 1, 1, 2]), len(names)); fl = sorted(rng.sample(names, nf)) if filters is None else filters
+    s = dict(fam=fam, p=p, filters=fl, tp=tp or rng.choice(sel_tps()), sl=sl or rng.choice(sel_sls()))
+    gm = grid_mode()
+    if grid is None: grid = True if gm == "only" else (False if gm == "never" else rng.random() < 0.35)
+    if grid: s["grid"] = rand_grid(rng)
+    if s.get("grid", {}).get("mode") == "v2" and fam != "gridrsi" and "gridrsi" in sel_fams() and rng.random() < 0.5: s["fam"] = "gridrsi"; s["p"] = rand_params("gridrsi", rng)
     if hours: s["hours"] = sorted(hours)
     if rng.random() < 0.25:      # confluencia: segundo gatilho precisa concordar
-        f2 = rng.choice([f for f in FAMS if f != fam and not f.startswith("hora_")]); s["fam2"] = f2; s["p2"] = rand_params(f2, rng)
+        f2 = rng.choice([f for f in sel_fams() if f != fam and not f.startswith("hora_")] or [fam]); s["fam2"] = f2; s["p2"] = rand_params(f2, rng)
     if rng.random() < 0.6: s["day"] = rand_day(rng)      # gestor do dia: para de operar ao bater ganho/perda do dia
     return s
 
@@ -344,8 +372,8 @@ def mutate(spec, rng):
         if rng.random() < 0.2 and not g_.get("lin"): g_["mult"] = rng.choice(MULTS)
         return s
     what = rng.choice(["tp", "sl", "p", "p", "filt"]) if "grid" not in s else rng.choice(["p", "p", "filt"])
-    if what == "tp": s["tp"] = TPS[max(0, min(len(TPS) - 1, TPS.index(s["tp"]) + rng.choice([-1, 1])))]
-    elif what == "sl": s["sl"] = SLS[max(0, min(len(SLS) - 1, SLS.index(s["sl"]) + rng.choice([-1, 1])))]
+    if what == "tp": L_ = sel_tps(); i0 = min(range(len(L_)), key=lambda q: abs(L_[q] - s["tp"])); s["tp"] = L_[max(0, min(len(L_) - 1, i0 + rng.choice([-1, 1])))]
+    elif what == "sl": L_ = sel_sls(); i0 = min(range(len(L_)), key=lambda q: abs(L_[q] - s["sl"])); s["sl"] = L_[max(0, min(len(L_) - 1, i0 + rng.choice([-1, 1])))]
     elif what == "p" and s["p"]:
         k = rng.choice(list(s["p"])); a, z, t = FAMS[s["fam"]][k]; v = s["p"][k]
         if (s["fam"], k) in CHOICES:
@@ -354,7 +382,7 @@ def mutate(spec, rng):
         if s["fam"] == "ema_cross": s["p"]["b"] = max(s["p"]["b"], s["p"]["a"] + 3)
         if s["fam"] in ("macd_hist", "macd_zero"): s["p"]["s"] = max(s["p"]["s"], s["p"]["f"] + 3)
     else:
-        names = [k for k in data().F if k != "sem filtro"]
+        names = sel_filters()
         if s["filters"] and rng.random() < .5: s["filters"].pop(rng.randrange(len(s["filters"])))
         else:
             n = rng.choice(names)
@@ -735,7 +763,7 @@ class Factory:
     def learned_spec(self, rng):
         """gera o proximo robo usando o que foi aprendido: familia/filtros/alvos que mais deram certo e as MELHORES HORAS"""
         with self.lock: L = {k: dict(v) for k, v in self.L.items()}; hs, hc = self.hs.copy(), self.hc.copy()
-        fam = self._pick(L["fam"], list(FAMS), rng); names = [k for k in data().F if k != "sem filtro"]
+        fam = self._pick(L["fam"], sel_fams(), rng); names = sel_filters()
         nf = rng.choice([0, 1, 1, 2]); fl = []
         for _ in range(nf):
             f = self._pick(L["filt"], names, rng)
@@ -743,7 +771,7 @@ class Factory:
         hours = None
         if hc.sum() > 2000 and rng.random() < 0.8:
             mean = np.where(hc >= 100, hs / np.maximum(hc, 1), -9); order = [int(h) for h in np.argsort(-mean) if mean[h] > -9]; k = rng.randint(4, 10); hours = order[:k] if len(order) >= 4 else None
-        return rand_spec(rng, fam=fam, filters=sorted(fl), tp=self._pick(L["tp"], TPS, rng), sl=self._pick(L["sl"], SLS, rng), grid=self._pick(L["grid"], [False, True], rng), hours=hours)
+        return rand_spec(rng, fam=fam, filters=sorted(fl), tp=self._pick(L["tp"], sel_tps(), rng), sl=self._pick(L["sl"], sel_sls(), rng), grid=self._pick(L["grid"], {"only": [True], "never": [False]}.get(grid_mode(), [False, True]), rng), hours=hours)
 
     def learn_view(self):
         with self.lock:
@@ -795,8 +823,11 @@ class Factory:
                 self.paused = True; self.log(-1, "veredito", f"META ATINGIDA: {self.counts['meta']} robô(s) bateram US${CFG['min_daily']}/dia. Fábrica parada.")
             while self.paused and not self.stop: time.sleep(0.2)
             with self.lock: self.rid += 1; rid = self.rid
+            while self.queue and not spec_ok(self.queue[0][0]): self.queue.pop(0)      # ideia que nao obedece a selecao atual e descartada
             if self.queue: spec, origem = self.queue.pop(0)
-            elif self.elite and rng.random() < self.evolve: spec = mutate(rng.choice(self.elite)[1], rng); origem = "evolução"
+            elif self.elite and rng.random() < self.evolve and any(spec_ok(e[1]) for e in self.elite):
+                spec = mutate(rng.choice([e for e in self.elite if spec_ok(e[1])])[1], rng); origem = "evolução"
+                if not spec_ok(spec): spec = rand_spec(rng); origem = "aleatório"
             elif self.counts["gerados"] > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
             else: spec = rand_spec(rng); origem = "aleatório"
             if True:
@@ -870,10 +901,30 @@ class Factory:
             json.dump(rec, open(os.path.join(d, f"{'META' if rec['meta'] else 'robusto'}_{rec['rid']}.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
             import export_mq5; open(os.path.join(export_mq5.MT5, "Include", "FactoryCore.mqh"), "w", encoding="utf-8-sig").write(export_mq5.CORE)
             nm = export_mq5.gen(rec["spec"], rec["rid"], rec["name"] + " | " + rec["verdict"]); self.log(-1, "veredito", f"salvo em factory/aprovados e exportado como EA {nm}.mq5 (pasta Experts do MT5)")
+            self.mirror_save(rec, d, nm, export_mq5)
             try:
                 import telegram_notify; telegram_notify.robot(rec, os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), log=lambda m: self.log(-1, "veredito", m))
             except Exception as e: self.log(-1, "erro", f"telegram: {e!r}")
         except Exception as e: self.log(-1, "erro", f"exportar: {e!r}")
+
+    def mirror_save(self, rec, d, nm, export_mq5):
+        """copia NA HORA o robo salvo para a pasta do Drive (FAB_SAVE_DIR), junto com o EA .mq5, o FactoryCore.mqh e um resumo .csv; vale para os dois resultados finais (bateu a meta e robusto/vale usar)"""
+        sd = os.environ.get("FAB_SAVE_DIR")
+        if not sd: return
+        try:
+            import shutil
+            kind = "META" if rec["meta"] else "robusto"; fn = f"{kind}_{rec['rid']}.json"
+            os.makedirs(os.path.join(sd, "aprovados"), exist_ok=True); os.makedirs(os.path.join(sd, "robos_mql5"), exist_ok=True)
+            shutil.copy(os.path.join(d, fn), os.path.join(sd, "aprovados", fn))
+            shutil.copy(os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), os.path.join(sd, "robos_mql5", nm + ".mq5"))
+            shutil.copy(os.path.join(export_mq5.MT5, "Include", "FactoryCore.mqh"), os.path.join(sd, "robos_mql5", "FactoryCore.mqh"))
+            row = f'{time.strftime("%Y-%m-%d %H:%M:%S")};{kind};{rec["rid"]};"{rec["name"]}";{rec["verdict"]};{rec["daily"]};{rec["final"]};{rec.get("lot")}\n'
+            rp = os.path.join(sd, "resumo_robos.csv"); new = not os.path.exists(rp)
+            with open(rp, "a", encoding="utf-8-sig") as f:
+                if new: f.write("data;tipo;id;nome;veredito;lucro_dia_usd;conta_final_usd;lote\n")
+                f.write(row)
+            self.log(-1, "veredito", f"salvo também na pasta do Drive: {kind} #{rec['rid']} ({nm}.mq5)")
+        except Exception as e: self.log(-1, "erro", f"salvar no Drive: {type(e).__name__}")
 
     def start(self):
         data()
@@ -886,4 +937,4 @@ class Factory:
         lv = self.learn_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), cores=self.cores, total_cores=self.total, org={k: list(v) for k, v in self.org.items()}, ai=json.loads(json.dumps(self.ai, default=str)), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), sel=dict(SEL), cores=self.cores, total_cores=self.total, org={k: list(v) for k, v in self.org.items()}, ai=json.loads(json.dumps(self.ai, default=str)), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
