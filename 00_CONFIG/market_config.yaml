@@ -1,0 +1,21 @@
+# ATENCAO: valores abaixo sao PONTO DE PARTIDA, NAO verificados.
+# Abra o MT5 da HFM: Market Watch > XAUUSD > botao direito > Specification
+# e confira cada item. Depois mude verified para true.
+verified: false
+symbol_broker_name: XAUUSD     # pode ter sufixo na HFM (ex.: XAUUSD., XAUUSDm) - confira
+digits: 2                      # casas decimais do preco na sua conta
+contract_size: 100             # onças por lote (confira)
+volume_min: 0.01
+volume_step: 0.01
+volume_max: 50.0
+leverage: 100                  # alavancagem real da sua conta
+commission_per_lot_per_side_usd: 0.0   # depende do tipo de conta HFM - confira
+slippage_points: 0.0           # em pontos; use >0 para estresse (1 ponto = 10^-digits)
+max_spread_points: 60          # filtro de entrada
+swap_modeled: false            # swap/rollover NAO e simulado nesta versao
+# Fuso do servidor MT5 da HFM -> UTC. Confirme pela conferencia automatica
+# (align_check) comparando com a Dukascopy.
+server_utc_offset:
+  mode: us_dst                 # us_dst | fixed
+  winter_hours: 2
+  summer_hours: 3

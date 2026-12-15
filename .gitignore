@@ -1,0 +1,9 @@
+# ticks reais: grandes demais para o GitHub (limite de 100 MB por arquivo)
+01_DATA/RAW_TICKS/
+01_DATA/RAW_CANDLES/
+01_DATA/PROCESSED/
+__pycache__/
+.pytest_cache/
+*.sqlite-wal
+*.sqlite-shm
+*.csv.bak
