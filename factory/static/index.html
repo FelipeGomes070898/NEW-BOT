@@ -5,6 +5,8 @@
 <title>Fábrica de Robôs XAUUSD M5 - ao vivo</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>/* se o CDN do three.js falhar (rede bloqueada), o painel segue funcionando sem a cena 3D */
+if(typeof THREE==='undefined'||!THREE.OrbitControls&&typeof THREE==='undefined'){window.NO3D=true;window.THREE=(function mk(){const f=function(){};return new Proxy(f,{get:(t,k)=>k===Symbol.toPrimitive?(()=>0):mk(),construct:()=>mk(),apply:()=>mk(),set:()=>true})})()}</script>
 <style>
 *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,sans-serif}
 body{margin:0;background:#030712;color:#e2e8f0;overflow:hidden}
