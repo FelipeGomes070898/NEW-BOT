@@ -3,6 +3,9 @@
  - Export do MT5 da HFM (CSV gerado pelo script ExportTicks.mq5).
 Horas sem dados NAO sao preenchidas; ficam como lacuna registrada."""
 import concurrent.futures as cf
+import hashlib
+import threading
+import time
 import datetime as dt
 import io
 import lzma
@@ -31,95 +34,252 @@ def decode_bi5(raw, hour_start_ms, price_divisor):
                          "ask": arr["ask"].astype(np.float64) / price_divisor})
 
 
-def _fetch_hour(sym, ts, retries=5):
-    """Retorna (ts, bytes|None, status). status: 'ok' | '404' | erro. Reintenta com espera crescente
-    (429/5xx/rede). 404 = hora sem dados no servidor (normal no fim de semana e na pausa diaria)."""
-    import time
+class _Gate:
+    """Limite de concorrencia ADAPTATIVO: cai pela metade ao ver 429/503/timeouts e sobe aos poucos quando tudo vai bem."""
+
+    def __init__(self, start, lo=2):
+        self.limit, self.hi, self.lo = start, start, lo
+        self.active, self.streak, self.throttles = 0, 0, 0
+        self.cv = threading.Condition()
+
+    def acquire(self):
+        with self.cv:
+            while self.active >= self.limit:
+                self.cv.wait()
+            self.active += 1
+
+    def release(self, ok=False, throttled=False):
+        with self.cv:
+            self.active -= 1
+            if throttled:
+                self.throttles += 1
+                self.limit = max(self.lo, self.limit // 2)
+                self.streak = 0
+            elif ok:
+                self.streak += 1
+                if self.streak >= 40 and self.limit < self.hi:
+                    self.limit += 1
+                    self.streak = 0
+            self.cv.notify_all()
+
+
+def _make_session(pool):
+    try:
+        import requests
+        from requests.adapters import HTTPAdapter
+        s = requests.Session()
+        s.mount("https://", HTTPAdapter(pool_connections=pool, pool_maxsize=pool, max_retries=0))
+        s.headers["User-Agent"] = "Mozilla/5.0"
+        return s
+    except Exception:
+        return None
+
+
+def _get(session, url, timeout):
+    """Retorna (status_http, bytes, retry_after). Usa requests (conexao reaproveitada) ou urllib."""
+    if session is not None:
+        r = session.get(url, timeout=timeout)
+        return r.status_code, r.content, r.headers.get("Retry-After")
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=timeout) as r:
+            return r.status, r.read(), None
+    except urllib.error.HTTPError as e:
+        return e.code, b"", e.headers.get("Retry-After")
+
+
+def _fetch_hour(sym, ts, retries=6, session=None, gate=None, timeout=30):
+    """(ts, bytes|None, status). status: 'ok' | '404' | descricao do erro. 404 = hora sem dados no servidor.
+    Reintenta com espera exponencial + jitter e respeita Retry-After; 429/5xx/rede reduzem a concorrencia."""
+    import random
     url = DUKA_URL.format(sym=sym, y=ts.year, m=ts.month - 1, d=ts.day, h=ts.hour)  # mes 0-based
     err = ""
     for k in range(retries):
+        if gate:
+            gate.acquire()
+        throttled = False
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}),
-                                        timeout=30) as r:
-                return ts, r.read(), "ok"
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
+            code, body, ra = _get(session, url, timeout)
+            if code == 200:
+                if gate:
+                    gate.release(ok=True)
+                return ts, body, "ok"
+            if code == 404:
+                if gate:
+                    gate.release(ok=True)
                 return ts, b"", "404"
-            err = f"HTTP {e.code}"
+            err = f"HTTP {code}"
+            throttled = code in (429, 503, 502, 504, 500) or code == 403
+            wait = float(ra) if ra and ra.replace(".", "").isdigit() else 0
         except Exception as e:  # noqa
-            err = repr(e)[:80]
-        time.sleep(1.5 * (k + 1))
+            err, throttled, wait = repr(e)[:80], True, 0
+        if gate:
+            gate.release(throttled=throttled)
+        time.sleep(max(wait, min(30, (1.5 ** k) + random.random())))
     return ts, None, err
 
 
+def check_hour(raw, hour_start_ms, price_divisor):
+    """Decodifica e valida uma hora. Retorna (df, problemas). Problema grave => hora tratada como falha."""
+    try:
+        df = decode_bi5(raw, hour_start_ms, price_divisor)
+    except Exception as e:  # lzma corrompido
+        return None, [f"decodificacao falhou: {e!r}"[:100]]
+    probs = []
+    if len(df):
+        off = df.t_ms.to_numpy() - hour_start_ms
+        if off.min() < 0 or off.max() >= 3_600_000:
+            probs.append("timestamp fora da hora")
+        if (np.diff(off) < 0).any():
+            probs.append("timestamps fora de ordem")
+        if (df.bid <= 0).any() or (df.ask <= 0).any():
+            probs.append("preco <= 0")
+    return df, probs
+
+
 def diagnose_dukascopy(symbol="XAUUSD", day="2025-08-05", hour=12, price_divisor=1000):
-    """Teste rapido de 1 hora: status HTTP, bytes, ticks e preco mediano (confere o divisor)."""
+    """Teste rapido de 1 hora: status HTTP, bytes, ticks, preco mediano (confere o divisor) e problemas."""
     ts = pd.Timestamp(f"{day} {hour:02d}:00", tz="UTC")
-    _, raw, st = _fetch_hour(symbol, ts, retries=2)
-    out = {"hora": str(ts), "status": st, "bytes": None if raw is None else len(raw)}
+    t0 = time.time()
+    _, raw, st = _fetch_hour(symbol, ts, retries=2, session=_make_session(2))
+    out = {"hora": str(ts), "status": st, "bytes": None if raw is None else len(raw),
+           "latencia_s": round(time.time() - t0, 2)}
     if raw:
-        df = decode_bi5(raw, int(ts.timestamp() * 1000), price_divisor)
-        out.update(ticks=len(df), bid_mediano=float(df.bid.median()), spread_mediano=float((df.ask - df.bid).median()))
+        df, probs = check_hour(raw, int(ts.timestamp() * 1000), price_divisor)
+        if df is not None and len(df):
+            out.update(ticks=len(df), bid_mediano=float(df.bid.median()),
+                       spread_mediano=float((df.ask - df.bid).median()), problemas=probs)
     return out
 
 
-def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=4, log=print,
-                       progress=None, should_stop=None):
-    """Baixa [start, end) por dia (UTC). Guarda o .bi5 original (e reaproveita se ja existe: retomada).
-    Registra por dia: horas ok / vazias(404) / falhas. Dia de semana com poucas horas e marcado SUSPEITO.
-    Nada e preenchido ou estimado. Repita a celula para completar horas que falharam."""
+def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=16, log=print,
+                       progress=None, should_stop=None, batch_days=5, force=False):
+    """Download rapido e verificado da Dukascopy.
+    - Concorrencia entre dias (pool unico, conexoes reaproveitadas) com ajuste automatico se o servidor limitar.
+    - Pre-busca do proximo lote enquanto processa o atual.
+    - Retomada: dias completos e sem suspeita sao pulados; .bi5 originais ja baixados nao sao rebaixados.
+    - Precisao: cada hora e decodificada e validada; SHA-256 de cada .bi5 original fica no manifesto;
+      dia com hora que falhou ou com mais de 1 buraco no meio e marcado SUSPEITO. Nada e preenchido ou estimado."""
     orig = os.path.join(root, "01_DATA", "RAW_TICKS", "_original", "dukascopy", symbol)
-    days = pd.date_range(start, end, freq="D", tz="UTC", inclusive="left")
-    failed = []
-    tot_ticks, i_day = 0, 0
-    for day in days:
-        i_day += 1
-        if should_stop and should_stop():
-            break
-        if day.dayofweek == 5:  # sabado: mercado fechado
+    all_days = [d for d in pd.date_range(start, end, freq="D", tz="UTC", inclusive="left") if d.dayofweek != 5]
+    man = tick_store.read_manifest(root, symbol, "dukascopy") or {}
+    dstat = man.get("day_status", {})
+    todo = []
+    for d in all_days:
+        st = dstat.get(f"{d:%Y-%m-%d}")
+        if (not force) and st and not st.get("suspect") and st.get("hours_failed", 1) == 0:
             continue
-        hours = [day + pd.Timedelta(hours=h) for h in range(24)]
-        parts, ok_h, empty_h, fail_h = [], 0, 0, 0
+        todo.append(d)
+    n_total, skipped = len(all_days), len(all_days) - len(todo)
+    gate = _Gate(workers)
+    session = _make_session(workers + 2)
+    failed, tot_ticks, tot_bytes, t0, done_days = [], 0, 0, time.time(), skipped
+    lock = threading.Lock()
 
-        def get(ts):
-            p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}", f"{ts:%H}h_ticks.bi5")
-            if os.path.exists(p):                      # ja baixado antes
-                with open(p, "rb") as f:
-                    return ts, f.read(), "ok"
-            return _fetch_hour(symbol, ts)
+    def get(ts):
+        p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}", f"{ts:%H}h_ticks.bi5")
+        if os.path.exists(p):
+            with open(p, "rb") as f:
+                raw = f.read()
+            df, probs = check_hour(raw, int(ts.timestamp() * 1000), price_divisor)
+            if df is not None and not probs:
+                return ts, raw, "ok", True
+            os.remove(p)                       # arquivo local ruim: rebaixa
+        ts, raw, st = _fetch_hour(symbol, ts, session=session, gate=gate)
+        if raw:                                # confere antes de gravar; 1 nova tentativa se corrompido
+            df, probs = check_hour(raw, int(ts.timestamp() * 1000), price_divisor)
+            if df is None or probs:
+                ts, raw, st = _fetch_hour(symbol, ts, session=session, gate=gate)
+                df, probs = check_hour(raw, int(ts.timestamp() * 1000), price_divisor) if raw else (None, [])
+                if raw and (df is None or probs):
+                    return ts, None, f"dados invalidos: {probs}", False
+        return ts, raw, st, False
 
-        with cf.ThreadPoolExecutor(workers) as ex:
-            for ts, raw, st in ex.map(get, hours):
-                if raw is None:
-                    fail_h += 1
-                    failed.append((str(ts), st))
-                    continue
-                if not raw:
-                    empty_h += 1
-                    continue
-                p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}")
-                os.makedirs(p, exist_ok=True)
-                fp = os.path.join(p, f"{ts:%H}h_ticks.bi5")
-                if not os.path.exists(fp):
-                    with open(fp, "wb") as f:
-                        f.write(raw)
-                ok_h += 1
-                parts.append(decode_bi5(raw, int(ts.timestamp() * 1000), price_divisor))
-        n = sum(len(p) for p in parts)
-        suspect = day.dayofweek < 5 and (fail_h > 0 or ok_h < 18)
-        if parts:
-            df = pd.concat(parts, ignore_index=True)
-            sane_price(df, symbol)
-            tick_store.write_day(root, symbol, "dukascopy", day, df, "real_dukascopy", {"price_divisor": price_divisor})
-        tick_store.set_day_status(root, symbol, "dukascopy", day, {"hours_ok": ok_h, "hours_empty": empty_h,
-                                                                  "hours_failed": fail_h, "suspect": bool(suspect)})
-        tot_ticks += n
-        if progress:
-            progress({"day": f"{day:%Y-%m-%d}", "i": i_day, "n": len(days), "ticks_total": tot_ticks,
-                      "hours_failed_total": len(failed), "suspect": bool(suspect), "day_ticks": n})
-        log(f"{day:%Y-%m-%d} {day:%a} ticks={n:,} horas ok={ok_h} vazias={empty_h} falhas={fail_h}"
-            + ("  <-- SUSPEITO (incompleto: rode a celula de novo)" if suspect else ""))
+    batches = [todo[i:i + batch_days] for i in range(0, len(todo), batch_days)]
+    with cf.ThreadPoolExecutor(workers + 2) as ex:
+        def submit(batch):
+            return [(d, [ex.submit(get, d + pd.Timedelta(hours=h)) for h in range(24)]) for d in batch]
+        nxt = submit(batches[0]) if batches else []
+        for bi in range(len(batches)):
+            cur, nxt = nxt, (submit(batches[bi + 1]) if bi + 1 < len(batches) else [])
+            for day, futs in cur:
+                if should_stop and should_stop():
+                    for _, fl in cur + nxt:
+                        for f in fl:
+                            f.cancel()
+                    return failed
+                parts, ok_h, empty_h, fail_h, shas, ok_set = [], 0, 0, 0, {}, set()
+                for fu in futs:
+                    ts, raw, st, cached = fu.result()
+                    if raw is None:
+                        fail_h += 1
+                        failed.append((str(ts), st))
+                    elif not raw:
+                        empty_h += 1
+                    else:
+                        pdir = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}")
+                        fp = os.path.join(pdir, f"{ts:%H}h_ticks.bi5")
+                        if not cached:
+                            os.makedirs(pdir, exist_ok=True)
+                            with open(fp, "wb") as f:
+                                f.write(raw)
+                            tot_bytes += len(raw)
+                        shas[f"{ts:%H}"] = hashlib.sha256(raw).hexdigest()
+                        ok_h += 1
+                        ok_set.add(ts.hour)
+                        parts.append(check_hour(raw, int(ts.timestamp() * 1000), price_divisor)[0])
+                n = sum(len(p) for p in parts)
+                # Suspeito = hora que FALHOU ou mais de 1 buraco no meio do dia (pausa diaria normal = 1).
+                # Dia util sem nenhum dado (feriado) ou curto (<18h) NAO e suspeito: o servidor respondeu 404.
+                holes = len([h for h in range(min(ok_set), max(ok_set) + 1) if h not in ok_set]) if ok_set else 0
+                suspect = fail_h > 0 or holes > 1
+                short = day.dayofweek < 5 and ok_h < 18
+                if parts:
+                    df = pd.concat(parts, ignore_index=True)
+                    sane_price(df, symbol)
+                    tick_store.write_day(root, symbol, "dukascopy", day, df, "real_dukascopy",
+                                         {"price_divisor": price_divisor})
+                tick_store.set_day_status(root, symbol, "dukascopy", day, {
+                    "hours_ok": ok_h, "hours_empty": empty_h, "hours_failed": fail_h, "suspect": bool(suspect),
+                    "interior_holes": holes, "short_or_no_data": bool(short), "ticks": n, "orig_sha256": shas})
+                done_days += 1
+                tot_ticks += n
+                el = max(time.time() - t0, 1e-6)
+                if progress:
+                    progress({"day": f"{day:%Y-%m-%d}", "i": done_days, "n": n_total, "skipped": skipped,
+                              "ticks_total": tot_ticks, "hours_failed_total": len(failed), "suspect": bool(suspect),
+                              "day_ticks": n, "mb": round(tot_bytes / 1e6, 1), "mbps": round(tot_bytes / 1e6 / el, 2),
+                              "concurrency": gate.limit, "throttles": gate.throttles,
+                              "eta_s": round(el / max(done_days - skipped, 1) * (n_total - done_days))})
+                log(f"{day:%Y-%m-%d} {day:%a} ticks={n:,} horas ok={ok_h} vazias={empty_h} falhas={fail_h}"
+                    + ("  <-- SUSPEITO (rode de novo)" if suspect else ""))
     return failed
+
+
+def verify_downloads(root, symbol, start=None, end=None):
+    """Reconfere os .bi5 originais contra o SHA-256 do manifesto e o numero de ticks do Parquet.
+    Retorna lista de divergencias (vazia = tudo confere)."""
+    man = tick_store.read_manifest(root, symbol, "dukascopy") or {}
+    orig = os.path.join(root, "01_DATA", "RAW_TICKS", "_original", "dukascopy", symbol)
+    bad = []
+    for day, st in man.get("day_status", {}).items():
+        if (start and day < str(start)[:10]) or (end and day >= str(end)[:10]):
+            continue
+        y, m, d = day.split("-")
+        n = 0
+        for hh, sha in st.get("orig_sha256", {}).items():
+            fp = os.path.join(orig, y, m, d, f"{hh}h_ticks.bi5")
+            if not os.path.exists(fp):
+                bad.append((day, hh, "arquivo ausente"))
+                continue
+            raw = open(fp, "rb").read()
+            if hashlib.sha256(raw).hexdigest() != sha:
+                bad.append((day, hh, "sha256 diferente"))
+            ts = pd.Timestamp(f"{day} {hh}:00", tz="UTC")
+            df, probs = check_hour(raw, int(ts.timestamp() * 1000), man.get("price_divisor", 1000))
+            n += 0 if df is None else len(df)
+        if st.get("ticks") is not None and n != st["ticks"]:
+            bad.append((day, "-", f"ticks {n} != {st['ticks']}"))
+    return bad
 
 
 def sane_price(df, symbol):

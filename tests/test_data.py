@@ -93,3 +93,52 @@ def test_day_status_and_suspect_flag(tmp_path):
     import data_pipeline
     s = data_pipeline.validate_source(root, "XAUUSD", "u", log=lambda *a: None)
     assert s["suspect_days"] == ["2024-01-02"]
+
+
+class _Resp:
+    def __init__(self, code, content=b""):
+        self.status_code, self.content, self.headers = code, content, {}
+
+
+class _FakeSession:
+    """Servidor Dukascopy falso: dados so no dia 2024-01-02 (terca), horas 0-20; hora 5 falha 1x com 503."""
+    def __init__(self, divisor=1000):
+        self.calls, self.failed_once = 0, False
+        self.n = {}
+
+    def get(self, url, timeout=0):
+        import re
+        self.calls += 1
+        y, m, d, h = map(int, re.findall(r"/(\d{4})/(\d{2})/(\d{2})/(\d{2})h_", url)[0])
+        if (y, m + 1, d) != (2024, 1, 2) or h > 20:
+            return _Resp(404)
+        if h == 5 and not self.failed_once:
+            self.failed_once = True
+            return _Resp(503)
+        recs = [(i * 1000, 2000123 + i, 2000023 + i, 1.0, 1.0) for i in range(h + 3)]
+        return _Resp(200, lzma.compress(b"".join(struct.pack(">IIIff", *r) for r in recs)))
+
+
+def test_fast_download_resume_and_verify(tmp_path, monkeypatch):
+    root = str(tmp_path)
+    fake = _FakeSession()
+    monkeypatch.setattr(importers, "_make_session", lambda pool: fake)
+    monkeypatch.setattr(importers.time, "sleep", lambda s: None)
+    prog = []
+    failed = importers.dukascopy_download(root, "XAUUSD", "2024-01-02", "2024-01-04", workers=6, log=lambda *a: None,
+                                          progress=prog.append)
+    assert failed == []                                  # a hora 5 recuperou apos o 503
+    man = tick_store.read_manifest(root, "XAUUSD", "dukascopy")
+    st = man["day_status"]["2024-01-02"]
+    assert st["hours_ok"] == 21 and st["hours_empty"] == 3 and not st["suspect"]
+    assert st["ticks"] == sum(h + 3 for h in range(21))
+    assert importers.verify_downloads(root, "XAUUSD") == []
+    assert prog[-1]["ticks_total"] == st["ticks"]
+    calls = fake.calls
+    importers.dukascopy_download(root, "XAUUSD", "2024-01-02", "2024-01-04", log=lambda *a: None)
+    assert fake.calls == calls                           # retomada: nada e rebaixado (404 do servidor e resposta valida)
+    # corrompe um original: a verificacao acusa
+    import glob
+    f = sorted(glob.glob(str(tmp_path / "01_DATA/RAW_TICKS/_original/**/*.bi5"), recursive=True))[0]
+    open(f, "ab").write(b"x")
+    assert importers.verify_downloads(root, "XAUUSD")
