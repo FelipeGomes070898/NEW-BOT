@@ -39,7 +39,7 @@ class _Gate:
     reduz a taxa pela metade e PAUSA TODOS os workers (cooldown global, com espera crescente) em vez de cada um
     insistir sozinho; depois sobe devagar (+15%). Fica sempre logo abaixo do limite do servidor."""
 
-    def __init__(self, workers, rate0=8.0, rate_max=30.0, cool=1.0):
+    def __init__(self, workers, rate0=1.2, rate_max=1.6, cool=1.0):
         self.limit, self.rate, self.rmax, self.base = workers, float(rate0), float(rate_max), float(cool)
         self.cool, self.cool_until, self.next_t = float(cool), 0.0, 0.0
         self.active, self.streak, self.throttles, self.slow_start = 0, 0, 0, True
@@ -191,7 +191,7 @@ def benchmark_dukascopy(symbol="XAUUSD", day="2025-08-05", n=24, workers=8):
 
 
 def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=16, log=print,
-                       progress=None, should_stop=None, batch_days=5, force=False, rate0=8.0, rate_max=30.0, cool=1.0):
+                       progress=None, should_stop=None, batch_days=5, force=False, rate0=1.2, rate_max=1.6, cool=1.0):
     """Download rapido e verificado da Dukascopy.
     - Concorrencia entre dias (pool unico, conexoes reaproveitadas) com ajuste automatico se o servidor limitar.
     - Pre-busca do proximo lote enquanto processa o atual.
