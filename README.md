@@ -10,6 +10,10 @@ de procedência sintética (`FakeDataError`), não cria candles sem ticks e não
 3. **Antes**: confira `00_CONFIG/market_config.yaml` na sua conta HFM (contrato, dígitos, comissão, alavancagem,
    fuso do servidor) e mude `verified: true`. Enquanto estiver `false`, os relatórios saem com aviso.
 
+## Painel ao vivo
+A célula 6a abre uma janela externa com os robôs sendo gerados e testados em tempo real (`03_PARALLEL_ENGINE/dashboard`).
+Para ver de outro lugar, abra `index.html?src=<URL do status.json>`.
+
 ## O que está pronto e testado (22 testes automatizados)
 - Armazenamento Parquet (ano/mês/dia) com checksum SHA-256, validação de ordem/duplicatas/spread/lacunas.
 - Importador Dukascopy (.bi5 original preservado) e do CSV exportado pelo MT5 da HFM (`ExportTicks.mq5`), conversão

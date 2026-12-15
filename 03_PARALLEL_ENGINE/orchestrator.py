@@ -23,6 +23,7 @@ import robustness as rb
 import scoring
 import ranking
 import ea_generator
+import live_monitor
 
 
 def _log_default(*a):
@@ -30,7 +31,7 @@ def _log_default(*a):
 
 
 def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_log_default,
-                 test_mode=False, overrides=None):
+                 test_mode=False, overrides=None, monitor=None):
     settings, market, risk = cfg["settings"], cfg["market"], cfg["risk"]
     sc = dict(settings["search"])
     sc.update(overrides or {})
@@ -59,6 +60,11 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     for k, c in ctxs.items():
         log(f"  {k}: {c.days} dias, {len(c.t):,} ticks")
     worker_pool.setup(ctxs, costs)
+    mon = monitor or live_monitor.LiveMonitor(os.path.join(run_dir, "live"), run_id, test_mode=test_mode)
+    mon.s["info"].update(resources=res, source=source or "teste", provenance=prov,
+                         slices={k: f"{c.days} dias, {len(c.t):,} ticks" for k, c in ctxs.items()})
+    mon.s["info"]["warnings"] = [w for w in cfg.get("warnings", [])] + ["swap/rollover NAO modelado"]
+    mon.flush(True)
 
     warnings = list(cfg.get("warnings", []))
     warnings.append("swap/rollover NAO modelado; compare com o Strategy Tester do MT5 antes de operar")
@@ -88,10 +94,13 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         pending = [g for g in pop if g.hash() not in done]
         gmap = {g.hash(): g.to_dict() for g in pending}
         log(f"geracao {gen}: {len(pop)} genomas ({len(pending)} pendentes)")
+        mon.phase(f"Gerando e testando robos (in-sample)", total=len(pending), gen=gen, gen_total=int(sc["generations"]),
+                  detail=f"geracao {gen + 1}: {len(pop)} genomas")
         t0 = time.time()
         for i, (h, _, m) in enumerate(worker_pool.run_parallel([(g.to_dict(), "IS", None, False) for g in pending],
                                                                nw, int(settings["parallel"]["chunk_size"]))):
             store.put(h, "IS", gmap[h], m)
+            mon.robot(gmap[h], m, scoring.fitness(m, min_tr))
             if (i + 1) % 500 == 0:
                 log(f"  {i + 1}/{len(pending)}  {(i + 1) / (time.time() - t0):.1f} estrategias/s")
         store.commit()
@@ -101,15 +110,19 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     scored = sorted([x for x in scored if x[3] is not None], key=lambda x: -x[3])
     n_tested = len(is_rows)
     log(f"in-sample: {n_tested} testadas, {len(scored)} passaram na triagem")
+    mon.counts(tested=n_tested, passed_screen=len(scored))
+    mon.event("triagem", f"{len(scored)} de {n_tested} passaram na triagem in-sample")
 
     # ---------- Fase 2: validacao em janelas posteriores (parametros fixos) ----------
     top = scored[: int(sc["top_k_validation"])]
+    mon.phase("Validacao em janelas futuras", total=len(top) * len(fold_names))
     for fn in fold_names:
         done = store.done(fn)
         pend = [(gd, fn, None, True) for h, gd, m, f in top if h not in done]
         gmap = {h: gd for h, gd, m, f in top}
         for h, _, m in worker_pool.run_parallel(pend, nw, 4):
             store.put(h, fn, gmap[h], m)
+            mon.tick()
         store.commit()
     cands = []
     for h, gd, m_is, fit in top:
@@ -120,12 +133,19 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
             cands.append({"h": h, "genome": gd, "is": m_is, "folds": folds, "val": pooled, "fit": fit})
     cands.sort(key=lambda c: -c["val"]["tstat"])
     log(f"validacao: {len(cands)} sobreviveram de {len(top)}")
+    mon.validated([{"hash": c["h"], "family": c["genome"]["family"], "tf": c["genome"]["tf"],
+                    "t": round(c["val"]["tstat"], 2), "n": c["val"]["n"],
+                    "pos": sum(1 for f in c["folds"] if f["n_trades"] >= 10 and f["net"] > 0),
+                    "net": round(sum(f["net"] for f in c["folds"]), 1)} for c in cands])
+    mon.event("validacao", f"{len(cands)} de {len(top)} sobreviveram as janelas futuras")
 
     # ---------- Fase 3: custos e vizinhanca ----------
     ctx_nb = {"IS": ctxs["IS"]}
     pool_ctx = {k: ctxs[k] for k in fold_names}
     kept = []
+    mon.phase("Custos estressados e vizinhanca de parametros", total=len(cands[: int(sc["top_k_vault"]) * 3]))
     for c in cands[: int(sc["top_k_vault"]) * 3]:
+        mon.tick()
         g = ss.Genome.from_dict(c["genome"])
         c["stress"] = rb.cost_stress(g, pool_ctx, costs, risk["stress"])
         if not c["stress"]["passes"]:
@@ -136,6 +156,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     log(f"finalistas para o cofre: {len(finalists)}")
 
     # ---------- Fase 4: COFRE (uma vez por estrategia) ----------
+    mon.phase("COFRE: teste final de uso unico + Monte Carlo", total=len(finalists))
     vctx = sim.SliceContext(ds.slice_ms(*per["VAULT"]))
     log(f"  VAULT: {vctx.days} dias, {len(vctx.t):,} ticks")
     results, skipped_contam = [], []
@@ -159,6 +180,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
                                  int(cfg["settings"]["monte_carlo"]["n_sims"]), seed=seed)
         c["vault_t"] = scoring.pooled_stats([vm.get("R")])["tstat"]
         results.append(c)
+        mon.tick()
 
     # ---------- Fase 5: ranking por regras + relatorios ----------
     perf = os.path.join(run_dir, "reports_TEST") if test_mode else os.path.join(root, "08_REPORTS", "performance")
@@ -182,6 +204,11 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         ea_path = None
         if tier in ("A", "B") and not test_mode:
             ea_path = ea_generator.write_ea(g, market, risk, os.path.join(root, "07_MQL5", "APPROVED_EAS"), tier)
+        mon.finalist({"tier": tier, "hash": c["h"], "family": g.family, "n": c["vault"]["n_trades"],
+                      "pf": round(c["vault"]["pf"], 2), "net": round(c["vault"]["net"], 1), "t": round(c["vault_t"], 2),
+                      "dd95": round(c["mc"].get("dd_p95_pct", 0), 1) if c["mc"].get("ok") else None,
+                      "ruin": f"{c['mc'].get('ruin_prob', 0):.1%}" if c["mc"].get("ok") else None,
+                      "daily": round(c["vault"]["mean_daily"], 2), "why": "; ".join(why)})
         rows.append({"tier": tier, "hash": c["h"], "family": g.family, "tf": g.tf, "vault_net": c["vault"]["net"],
                      "vault_pf": c["vault"]["pf"], "vault_trades": c["vault"]["n_trades"],
                      "vault_t": round(c["vault_t"], 2), "mc_dd95": c["mc"].get("dd_p95_pct"),
@@ -200,6 +227,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     with open(os.path.join(run_dir, "run_summary.json"), "w") as f:
         json.dump(summary, f, indent=1)
     log(json.dumps(summary, indent=1))
+    mon.finish(summary)
     return {"summary": summary, "ranking": rows, "run_dir": run_dir}
 
 

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>XAU QUANT AI ENGINE — Painel ao vivo</title>
+<style>
+:root{--bg:#0e1116;--card:#161b22;--bd:#262d38;--tx:#e6edf3;--mut:#8b96a5;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--acc:#58a6ff;--gold:#e3b341}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--bd);background:#0b0e13;position:sticky;top:0;z-index:2}
+h1{font-size:16px;margin:0;letter-spacing:.5px}h1 b{color:var(--gold)}
+.pill{padding:3px 10px;border-radius:99px;background:#1f2630;color:var(--mut);font-size:12px}
+.pill.live{color:var(--ok)}.pill.live:before{content:"● ";animation:b 1.2s infinite}@keyframes b{50%{opacity:.2}}
+.pill.off{color:var(--bad)}.pill.done{color:var(--acc)}
+main{padding:16px 20px;display:grid;gap:14px;grid-template-columns:repeat(12,1fr)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;min-width:0}
+.card h2{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);font-weight:600}
+.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}.c3{grid-column:span 3}
+@media(max-width:1000px){.c8,.c7,.c6,.c5,.c4,.c3{grid-column:span 12}}
+.banner{background:#3a2a05;border:1px solid #6b4e0a;color:#f0c75e;padding:8px 12px;border-radius:8px;font-size:13px}
+.banner.red{background:#3b1215;border-color:#7a2127;color:#ffa198}
+.bar{height:12px;background:#1f2630;border-radius:99px;overflow:hidden}.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),#79c0ff);width:0;transition:width .6s}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.kpi{background:#11161d;border:1px solid var(--bd);border-radius:8px;padding:10px}.kpi small{color:var(--mut);display:block;font-size:11px}.kpi b{font-size:22px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th{color:var(--mut);font-weight:600;text-align:left;padding:4px 6px;border-bottom:1px solid var(--bd)}
+td{padding:5px 6px;border-bottom:1px solid #1c232d;vertical-align:top}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.pos{color:var(--ok)}.neg{color:var(--bad)}.mut{color:var(--mut)}
+.chip{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;background:#1f2630}
+.f-trend_pullback{background:#12324a;color:#79c0ff}.f-breakout{background:#3a2a05;color:#f0c75e}.f-mean_reversion{background:#2a1a40;color:#d2a8ff}.f-momentum{background:#0f3321;color:#7ee787}.f-price_action{background:#3b1d12;color:#ffa657}
+.tA{background:#0f3321;color:#7ee787}.tB{background:#12324a;color:#79c0ff}.tC{background:#3a2a05;color:#f0c75e}.tREPROVADA{background:#3b1215;color:#ffa198}
+.feed{max-height:330px;overflow:auto}.row{padding:6px 4px;border-bottom:1px solid #1c232d;animation:in .5s}@keyframes in{from{background:#1b2b44}}
+.row .d{color:var(--mut);font-size:11.5px;word-break:break-word}
+.fam{display:grid;grid-template-columns:110px 1fr 70px;gap:8px;align-items:center;margin:6px 0;font-size:12.5px}
+canvas{width:100%;height:70px;display:block}
+.funnel{display:flex;gap:6px;align-items:stretch;flex-wrap:wrap}.fs{flex:1;min-width:110px;background:#11161d;border:1px solid var(--bd);border-radius:8px;padding:8px 10px}.fs small{color:var(--mut);font-size:11px}.fs b{display:block;font-size:20px}
+footer{padding:10px 20px 24px;color:var(--mut);font-size:12px}
+</style></head><body>
+<header><h1>XAU QUANT AI <b>ENGINE</b></h1><span class="pill" id="run">run</span><span class="pill" id="conn">conectando…</span>
+<span class="pill" id="phase" style="color:var(--tx)"></span><span style="flex:1"></span><span class="pill" id="upd"></span></header>
+<main>
+<div class="c12" id="banners"></div>
+<div class="card c12"><h2>Progresso da fase</h2>
+ <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span id="ptxt"></span><span class="mut" id="eta"></span></div>
+ <div class="bar"><i id="pbar"></i></div></div>
+<div class="card c12"><h2>Funil de seleção</h2><div class="funnel" id="funnel"></div></div>
+<div class="card c4"><h2>Velocidade (robôs/s)</h2><div class="kpis"><div class="kpi"><small>agora</small><b id="rate">0</b></div><div class="kpi"><small>tempo decorrido</small><b id="el">0s</b></div></div><canvas id="spark" style="margin-top:10px"></canvas></div>
+<div class="card c4"><h2>Famílias de hipóteses</h2><div id="fams"></div></div>
+<div class="card c4"><h2>Recursos / dados</h2><div id="info" class="mut"></div></div>
+<div class="card c7"><h2>Robôs sendo gerados e testados agora</h2><div class="feed" id="recent"></div></div>
+<div class="card c5"><h2>Linha do tempo</h2><div class="feed" id="feed"></div></div>
+<div class="card c12"><h2>Melhores da triagem in-sample <span class="mut" style="text-transform:none">(triagem não é aprovação)</span></h2><div style="overflow:auto"><table id="lb"></table></div></div>
+<div class="card c12"><h2>Validados em janelas futuras</h2><div style="overflow:auto"><table id="val"></table></div></div>
+<div class="card c12"><h2>Finalistas — resultado no COFRE (teste final) e faixa</h2><div style="overflow:auto"><table id="fin"></table></div></div>
+</main>
+<footer>Nenhum robô é aprovado por este painel nem pela IA: a faixa A/B/C vem de regras estatísticas sobre dados reais. Antes de operar, valide no Strategy Tester do MT5 com ticks reais da HFM.</footer>
+<script>
+const $=id=>document.getElementById(id);
+const SRC=new URLSearchParams(location.search).get('src')||'status.json';
+const fmt=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+'h ':'')+(m||h?m+'m ':'')+(s%60)+'s'};
+const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const cls=v=>v>0?'pos':v<0?'neg':'';
+function spark(h){const c=$('spark'),x=c.getContext('2d'),w=c.width=c.clientWidth*2,ht=c.height=140;x.clearRect(0,0,w,ht);if(h.length<2)return;
+ const mx=Math.max(...h,1);x.strokeStyle='#58a6ff';x.lineWidth=3;x.beginPath();h.forEach((v,i)=>{const px=i/(h.length-1)*w,py=ht-8-(v/mx)*(ht-16);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();}
+let last=0;
+function render(s){
+ $('run').textContent='run: '+s.run_id; $('phase').textContent=s.phase+(s.gen_total?` · geração ${Math.min(s.gen+1,s.gen_total)}/${s.gen_total}`:'');
+ const age=Date.now()/1000-s.updated;const c=$('conn');
+ if(s.finished){c.className='pill done';c.textContent='concluído'}else if(age>20){c.className='pill off';c.textContent='sem atualização há '+fmt(age)}else{c.className='pill live';c.textContent='ao vivo'}
+ $('upd').textContent='atualizado '+new Date(s.updated*1000).toLocaleTimeString();
+ let b='';if(s.test_mode)b+='<div class="banner red">EXECUÇÃO DE TESTE com dados não reais: nada aqui tem validade.</div>';
+ (s.info.warnings||[]).forEach(w=>b+='<div class="banner">⚠ '+esc(w)+'</div>');$('banners').innerHTML=b;
+ const pct=s.total?Math.min(100,s.done/s.total*100):(s.finished?100:0);$('pbar').style.width=pct+'%';
+ $('ptxt').textContent=`${s.done.toLocaleString()} / ${s.total.toLocaleString()} (${pct.toFixed(0)}%) ${s.detail||''}`;
+ $('eta').textContent=s.rate>0&&s.total>s.done?'faltam ~'+fmt((s.total-s.done)/s.rate):'';
+ const k=s.counts;$('funnel').innerHTML=[['Testados (in-sample)',k.tested],['Passaram na triagem',k.passed_screen],['Sobreviveram às janelas futuras',k.survived_validation],['Finalistas no cofre',k.finalists],
+  ['<span class="chip tA">A</span>',k.A],['<span class="chip tB">B</span>',k.B],['<span class="chip tC">C</span>',k.C],['<span class="chip tREPROVADA">Reprovadas</span>',k.REPROVADA]].map(([a,v])=>`<div class="fs"><small>${a}</small><b>${(v||0).toLocaleString()}</b></div>`).join('');
+ $('rate').textContent=s.rate; $('el').textContent=fmt((s.finished?s.updated:Date.now()/1000)-s.started); spark(s.rate_hist);
+ $('fams').innerHTML=Object.entries(s.families).map(([f,v])=>`<div class="fam"><span class="chip f-${f}">${f}</span><div class="bar"><i style="width:${v.tested?v.passed/v.tested*100:0}%;background:var(--ok)"></i></div><span class="mut">${v.passed}/${v.tested}</span></div>`).join('')||'<span class="mut">aguardando…</span>';
+ const i=s.info;$('info').innerHTML=[i.resources&&`Núcleos: <b>${i.resources.cores}</b> · workers: <b>${i.resources.workers}</b> (limite por ${i.resources.limited_by})`,i.resources&&`RAM livre: ${i.resources.ram_available_gb} GB · GPU: ${i.resources.gpu_present?'sim (não usada)':'não'}`,
+  i.source&&`Fonte: <b>${esc(i.source)}</b> (${esc(i.provenance||'')})`,i.slices&&Object.entries(i.slices).map(([n,v])=>`${n}: ${v}`).join('<br>')].filter(Boolean).join('<br>');
+ $('recent').innerHTML=s.recent.map(r=>`<div class="row"><span class="chip f-${r.family}">${r.family}</span> <span class="chip">${r.tf}</span> <b class="${r.ok?'pos':'neg'}">${r.ok?'✓ passou':'✗ '+esc(r.why)}</b> <span class="mut">· ${r.n} ops · PF ${r.pf} · US$ ${r.net} · DD ${r.dd}%${r.origin?' · '+r.origin:''}</span><div class="d">${esc(r.desc)}</div></div>`).join('')||'<span class="mut">aguardando…</span>';
+ $('feed').innerHTML=s.feed.map(e=>`<div class="row"><span class="mut">${new Date(e.t*1000).toLocaleTimeString()}</span> <span class="chip">${esc(e.kind)}</span> ${esc(e.text)}</div>`).join('');
+ $('lb').innerHTML='<tr><th>#</th><th>Família</th><th>TF</th><th class="n">Nota</th><th class="n">Ops</th><th class="n">PF</th><th class="n">Líquido US$</th><th class="n">DD%</th><th>Hipótese / parâmetros</th></tr>'+
+  s.leaderboard.map((r,j)=>`<tr><td>${j+1}</td><td><span class="chip f-${r.family}">${r.family}</span></td><td>${r.tf}</td><td class="n">${r.fitness}</td><td class="n">${r.n}</td><td class="n">${r.pf}</td><td class="n ${cls(r.net)}">${r.net}</td><td class="n">${r.dd}</td><td class="mut">${esc(r.desc)}</td></tr>`).join('');
+ $('val').innerHTML='<tr><th>Família</th><th>TF</th><th class="n">t-stat (janelas futuras)</th><th class="n">Ops</th><th class="n">Janelas +</th><th class="n">Líquido US$</th></tr>'+
+  s.validated.map(r=>`<tr><td><span class="chip f-${r.family}">${r.family}</span> <span class="mut">${r.hash}</span></td><td>${r.tf}</td><td class="n">${r.t}</td><td class="n">${r.n}</td><td class="n">${r.pos}</td><td class="n ${cls(r.net)}">${r.net}</td></tr>`).join('');
+ $('fin').innerHTML='<tr><th>Faixa</th><th>Família</th><th class="n">Ops cofre</th><th class="n">PF</th><th class="n">Líquido US$</th><th class="n">t-stat</th><th class="n">DD95% (MC)</th><th class="n">Ruína</th><th class="n">US$/dia médio</th><th>Motivo</th></tr>'+
+  s.finalists.map(r=>`<tr><td><span class="chip t${r.tier}">${r.tier}</span></td><td><span class="chip f-${r.family}">${r.family}</span> <span class="mut">${r.hash}</span></td><td class="n">${r.n}</td><td class="n">${r.pf}</td><td class="n ${cls(r.net)}">${r.net}</td><td class="n">${r.t}</td><td class="n">${r.dd95??'-'}</td><td class="n">${r.ruin??'-'}</td><td class="n">${r.daily}</td><td class="mut">${esc(r.why)}</td></tr>`).join('');
+}
+async function poll(){try{const r=await fetch(SRC+(SRC.includes('?')?'&':'?')+'t='+Date.now(),{cache:'no-store'});render(await r.json())}catch(e){$('conn').className='pill off';$('conn').textContent='aguardando o motor…'}setTimeout(poll,1000)}
+poll();
+</script></body></html>
