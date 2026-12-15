@@ -186,3 +186,46 @@ def test_closed_sunday_hours_are_not_requested(tmp_path, monkeypatch):
     monkeypatch.setattr(importers, "_make_session", lambda pool: fake)
     importers.dukascopy_download(str(tmp_path), "XAUUSD", "2024-01-07", "2024-01-08", log=lambda *a: None, rate0=1000, rate_max=2000)
     assert fake.n == 4                                    # domingo 07/01: so as horas 20-23 UTC
+
+
+def _fake_m1_csv(path, n=3000):
+    import numpy as np
+    import pandas as pd
+    t = pd.date_range("2024-01-02 01:00", periods=n, freq="min")
+    t = t[t.dayofweek < 5]
+    p = 2000 + np.cumsum(np.random.default_rng(1).normal(0, 0.3, len(t)))
+    pd.DataFrame({"datetime": t.strftime("%Y.%m.%d %H:%M"), "open": p.round(2), "high": (p + 0.4).round(2),
+                  "low": (p - 0.4).round(2), "close": (p + 0.1).round(2), "tickvol": 5, "spread": 30}).to_csv(path, index=False)
+
+
+def test_import_hfm_m1_roundtrip_and_checksum(tmp_path):
+    import bar_store
+    import config_loader
+    cfg = config_loader.load_all()
+    csv_ = str(tmp_path / "m1.csv")
+    _fake_m1_csv(csv_)
+    man = bar_store.import_hfm_m1(str(tmp_path), "XAUUSD", csv_, cfg["market"], log=lambda *a: None)
+    assert man["provenance"] == "real_broker_mt5_candles_M1" and "hfm_m1" in bar_store.available(str(tmp_path), "XAUUSD")
+    b = bar_store.BaseBars.load(str(tmp_path), "XAUUSD", "hfm_m1", 2)
+    assert len(b) == man["n_bars"] and (b.ao - b.bo == 30).all()
+    # horario do servidor (UTC+2 no inverno) vira UTC: 01:00 servidor = 23:00 UTC do dia anterior
+    import pandas as pd
+    assert pd.to_datetime(int(b.t[0]), unit="ms") == pd.Timestamp("2024-01-01 23:00")
+    # adulterar o arquivo e detectado
+    p = tmp_path / "01_DATA" / "RAW_CANDLES" / "XAUUSD" / "hfm_m1" / "bars.npz"
+    with open(p, "ab") as f:
+        f.write(b"x")
+    with pytest.raises(Exception):
+        bar_store.BaseBars.load(str(tmp_path), "XAUUSD", "hfm_m1", 2)
+
+
+def test_import_rejects_inconsistent_ohlc(tmp_path):
+    import pandas as pd
+    import bar_store
+    import config_loader
+    cfg = config_loader.load_all()
+    csv_ = str(tmp_path / "bad.csv")
+    pd.DataFrame({"datetime": ["2024.01.02 01:00"], "open": [10.0], "high": [9.0], "low": [8.0], "close": [9.5],
+                  "tickvol": [1], "spread": [30]}).to_csv(csv_, index=False)
+    with pytest.raises(ValueError):
+        bar_store.import_hfm_m1(str(tmp_path), "XAUUSD", csv_, cfg["market"], log=lambda *a: None)

@@ -25,14 +25,38 @@ import ranking
 import ea_generator
 import live_monitor
 import ai_duo as ai_mod
+import bar_store
+import metrics as met_mod
+import notifier
 
 
 def _log_default(*a):
     print(*a, flush=True)
 
 
+def _prescreen_setup(root, sym, cfg, ds, per, log, base=None, enabled=True):
+    """Pre-triagem em barras M1 reais da HFM, SO no periodo ANTERIOR ao in-sample dos ticks (sem vazar nada para
+    validacao/cofre). Retorna (BarContext, params) ou None."""
+    pcfg = cfg["settings"].get("prescreen", {})
+    if not enabled or not pcfg.get("enabled", True):
+        return None
+    if base is None:
+        if "hfm_m1" not in bar_store.available(root, sym):
+            return None
+        base = bar_store.BaseBars.load(root, sym, "hfm_m1", cfg["market"]["digits"])
+    end = int(per["IS"][0]) - int(pcfg.get("gap_days", 2)) * 86_400_000
+    b = base.slice_ms(int(base.t[0]), end)
+    ctx = sim.BarContext(b)
+    if ctx.days < int(pcfg.get("min_days", 120)):
+        log(f"pre-triagem M1 desligada: so {ctx.days} dias de historico antes do in-sample (minimo {pcfg.get('min_days', 120)})")
+        return None
+    log(f"pre-triagem M1: {ctx.days} dias reais da HFM anteriores ao in-sample")
+    return ctx, pcfg
+
+
 def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_log_default,
-                 test_mode=False, overrides=None, monitor=None, period=None, quick=False, ai_duo=None):
+                 test_mode=False, overrides=None, monitor=None, period=None, quick=False, ai_duo=None,
+                 prescreen=True, prescreen_base=None):
     settings, market, risk = cfg["settings"], cfg["market"], cfg["risk"]
     sc = dict(settings["search"])
     sc.update(overrides or {})
@@ -65,7 +89,11 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     ctxs = {k: sim.SliceContext(ds.slice_ms(*per[k])) for k in ["IS"] + fold_names}
     for k, c in ctxs.items():
         log(f"  {k}: {c.days} dias, {len(c.t):,} ticks")
-    worker_pool.setup(ctxs, costs)
+    pre = _prescreen_setup(root, sym, cfg, ds, per, log, prescreen_base, prescreen)
+    all_ctx = dict(ctxs)
+    if pre:
+        all_ctx["PRE"] = pre[0]
+    worker_pool.setup(all_ctx, costs)
     mon = monitor or live_monitor.LiveMonitor(os.path.join(run_dir, "live"), run_id, test_mode=test_mode)
     mon.s["info"].update(resources=res, source=source or "teste", provenance=prov,
                          slices={k: f"{c.days} dias, {len(c.t):,} ticks" for k, c in ctxs.items()})
@@ -91,6 +119,8 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     for gen in range(int(sc["generations"])):
         is_rows = store.get_phase("IS")
         prior = {h for h, (gd, m) in is_rows.items() if gd["meta"].get("gen", -1) < gen}
+        if pre:
+            prior |= store.done("PRE")      # o que ja foi reprovado na pre-triagem nao volta a ser gerado
         if gen == 0:
             pop = sg.generate_population(int(sc["population"]), seed)
         else:
@@ -107,6 +137,24 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
             pop = pop + extra
         for g in pop:
             g.meta["gen"] = gen
+        if pre:   # pre-triagem: descarta o que perde claramente no historico M1 anterior (barato; nunca aprova)
+            pdone = store.done("PRE")
+            pend_pre = [(g.to_dict(), "PRE", None, False) for g in pop if g.hash() not in pdone]
+            if pend_pre:
+                mon.phase("Pre-triagem em velas M1 reais da HFM (historico anterior)", total=len(pend_pre), gen=gen,
+                          gen_total=int(sc["generations"]), detail=f"geracao {gen + 1}")
+                pmap = {ss.Genome.from_dict(t[0]).hash(): t[0] for t in pend_pre}
+                for h, _, m in worker_pool.run_parallel(pend_pre, nw, int(settings["parallel"]["chunk_size"])):
+                    mon.check_stop()
+                    store.put(h, "PRE", pmap[h], m)
+                store.commit()
+            prows = store.get_phase("PRE")
+            keep = lambda m: (m.get("n_trades", 0) >= int(pre[1].get("min_trades", 30)) and m.get("net", 0) > 0
+                              and m.get("pf", 0) >= float(pre[1].get("min_pf", 1.0)) and not m.get("ruined"))
+            n0 = len(pop)
+            pop = [g for g in pop if g.hash() in prows and keep(prows[g.hash()][1])]
+            log(f"  pre-triagem M1: {len(pop)} de {n0} seguem para o teste em ticks")
+            mon.event("pre-triagem", f"geracao {gen + 1}: {len(pop)} de {n0} passaram na pre-triagem M1")
         done = store.done("IS")
         pending = [g for g in pop if g.hash() not in done]
         gmap = {g.hash(): g.to_dict() for g in pending}
@@ -217,6 +265,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         rec = {"hash": c["h"], "tier": tier, "reasons": why, "describe": g.describe(), "genome": c["genome"],
                "diagnosis": sa.diagnose(c["vault"]), "is": _slim(c["is"]), "folds": [_slim(f) for f in c["folds"]],
                "vault": _slim(c["vault"]), "mc": c["mc"], "stress": c["stress"], "plateau": c["plateau"],
+               "quality": met_mod.quality_report(sim.simulate(g, vctx, costs, with_trades=True).get("_trades", {"pnl": []}), vctx.t),
                "vault_t": c["vault_t"], "daily_goal_usd": risk["daily_goal_usd"], "warnings": warnings,
                "data_source": source, "provenance": prov, "n_screened": n_tested}
         out_dir = perf if tier != "REPROVADA" else rej
@@ -259,6 +308,9 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         json.dump(summary, f, indent=1)
     log(json.dumps(summary, indent=1))
     mon.finish(summary)
+    if cfg["settings"].get("notify", {}).get("enabled", True) and notifier.configured():
+        ok, info = notifier.send(notifier.run_summary_text(run_id, summary, rows, source, quick))
+        log(f"Telegram: {'enviado' if ok else 'falhou: ' + info}")
     return {"summary": summary, "ranking": rows, "run_dir": run_dir}
 
 
@@ -277,6 +329,7 @@ def _markdown(r):
          f"dias +/-: {v['pos_days']}/{v['neg_days']} | pior dia: US$ {v['worst_day']:.2f}",
          f"- Meta de pesquisa US$ {lo}-{hi}/dia (indicador, nao obrigacao)", "",
          "## Monte Carlo (fora da amostra)", f"- {json.dumps(r['mc'])}", "",
+         "## Estabilidade no cofre", f"- {r.get('quality', {}).get('txt', 'n/d')}", "",
          "## Estresse de custos / vizinhanca", f"- {json.dumps(r['stress'])}", f"- {json.dumps(r['plateau'])}", "",
          "## Diagnostico automatico", *[f"- {d}" for d in r["diagnosis"]], "",
          "## Motivo da classificacao", *[f"- {x}" for x in r["reasons"]], "",

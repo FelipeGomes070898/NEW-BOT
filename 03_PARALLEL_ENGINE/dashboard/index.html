@@ -76,6 +76,7 @@ footer{padding:10px 20px 24px;color:var(--mut);font-size:12px}
   <span class="fld">Modelo Gemini<select id="gmodel"><option value="auto">auto (melhor da sua chave)</option></select></span>
   <span class="mut" id="aiSt" style="font-size:12px"></span></div>
  <div class="row2">
+  <label title="Usa as velas M1 reais da HFM (historico anterior aos ticks) para descartar perdedores claros antes do teste em ticks"><input type="checkbox" id="pre" checked> <span id="preLbl">Pré-triagem em velas M1 da HFM</span></label>
   <label><input type="checkbox" id="quick" checked> Modo rápido (não registra o cofre; só para testar o funcionamento)</label>
   <label><input type="checkbox" id="sus"> permitir dias incompletos</label>
   <span style="flex:1"></span><button id="btnStart" class="go">▶ Testar período</button><button id="btnStop" class="stop" disabled>■ Parar</button></div>
@@ -166,11 +167,11 @@ async function preview(){try{const r=await api('/api/preview',params());if(r.err
  const t0=r[0].start,t1=r[r.length-1].end,W=t1-t0;let h='',pos=t0;
  r.forEach(p=>{if(p.start>pos)h+=`<div class="sE" style="flex:${(p.start-pos)/W}" title="embargo"></div>`;const c=p.name==='IS'?'sIS':p.name==='VAULT'?'sV':'sF';
   h+=`<div class="${c}" style="flex:${(p.end-p.start)/W}" title="${iso(p.start)} → ${iso(p.end)} (${p.days} dias)">${p.name} · ${p.days.toFixed(0)}d</div>`;pos=p.end});$('seg').innerHTML=h}catch(e){}}
-function params(){return{source:$('src').value,date_from:$('dFrom').value,date_to:$('dTo').value,is_frac:$('isFrac').value/100,folds:+$('folds').value,holdout_months:+$('vault').value,embargo_days:+$('emb').value,preset:$('preset').value,quick:$('quick').checked,workers:+$('cpu').value,use_ai:$('useAi').checked,gemini_model:$('gmodel').value,allow_suspect:$('sus').checked}}
+function params(){return{source:$('src').value,date_from:$('dFrom').value,date_to:$('dTo').value,is_frac:$('isFrac').value/100,folds:+$('folds').value,holdout_months:+$('vault').value,embargo_days:+$('emb').value,preset:$('preset').value,quick:$('quick').checked,workers:+$('cpu').value,use_ai:$('useAi').checked,prescreen:$('pre').checked,gemini_model:$('gmodel').value,allow_suspect:$('sus').checked}}
 async function loadAi(){try{const a=await api('/api/ai');const g=a.gemini;const sel=$('gmodel'),old=sel.value;
  sel.innerHTML='<option value="auto">auto'+(g.auto?' → '+esc(g.auto):'')+'</option>'+(g.candidates||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');sel.value=old&&[...sel.options].some(o=>o.value===old)?old:'auto';
  $('aiSt').innerHTML=`Claude: ${a.claude.key?'<b class="pos">chave ok</b> ('+esc(a.claude.model)+')':'<b class="neg">sem ANTHROPIC_API_KEY</b>'} · Gemini: ${g.key?(g.error?'<b class="neg">'+esc(g.error)+'</b>':'<b class="pos">chave ok</b>'):'<b class="neg">sem GEMINI_API_KEY</b>'}`}catch(e){}setTimeout(loadAi,300000)}
-async function loadInv(){try{const r=await api('/api/inventory');if(r.error)throw 0;INV=r;hasCtl=true;$('dataCard').style.display='block';$('ctlCard').style.display='block';renderData()}catch(e){hasCtl=false}setTimeout(loadInv,5000)}
+async function loadInv(){try{const r=await api('/api/inventory');if(r.error)throw 0;INV=r;hasCtl=true;(function(){const m=(r.bars||{}).hfm_m1,l=$('preLbl');if(l)l.textContent=m?`Pré-triagem em velas M1 da HFM (${(m.n_bars/1e6).toFixed(2)} mi de velas importadas)`:'Pré-triagem em velas M1 da HFM (não importado: rode a célula 4C)'})();$('dataCard').style.display='block';$('ctlCard').style.display='block';renderData()}catch(e){hasCtl=false}setTimeout(loadInv,5000)}
 async function pollJob(){if(hasCtl){try{const j=await api('/api/job');busy=j.state==='running';const d=j.progress||{};
  $('btnStart').disabled=busy||!INV||!INV.sources.length;$('btnDl').disabled=busy;$('btnStop').disabled=!busy;
  $('dlProg').style.display=(j.kind==='download'&&(busy||j.state==='done'))?'block':'none';

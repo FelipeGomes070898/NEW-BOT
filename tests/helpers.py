@@ -27,3 +27,16 @@ def synthetic_ticks(days=120, step_s=3, seed=0, start="2024-01-01", p0=2000.0, d
 def dataset(**kw):
     t, b, a = synthetic_ticks(**kw)
     return tick_store.TickDataset(t, b, a, 0.01, {"provenance": "synthetic_test_only"}, _test_only=True)
+
+
+def base_from_ticks(t, bid, ask, seconds=60):
+    """Barras-base reais (bid/ask OHLC) calculadas dos ticks: usadas para comparar motor de barras x motor de ticks."""
+    import numpy as np
+    import bar_store
+    bins = t // (seconds * 1000)
+    st = np.concatenate(([0], np.flatnonzero(np.diff(bins)) + 1))
+    en = np.concatenate((st[1:] - 1, [len(t) - 1]))
+    mx = lambda x: np.maximum.reduceat(x, st)
+    mn = lambda x: np.minimum.reduceat(x, st)
+    return bar_store.BaseBars(bins[st] * seconds * 1000, bid[st], mx(bid), mn(bid), bid[en], ask[st], mx(ask), mn(ask),
+                              ask[en], 0.01, {"provenance": "synthetic_test_only"})

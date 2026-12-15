@@ -39,3 +39,13 @@ ai:                          # duas IAs (chaves: ANTHROPIC_API_KEY e GEMINI_API_
   proposals_per_ai: 15              # robos propostos por IA a cada geracao (chamadas em lote, nao por backtest)
   max_tokens: 4000
   timeout_s: 120
+
+prescreen:                   # pre-triagem em velas M1 REAIS da HFM, so no periodo anterior ao in-sample dos ticks
+  enabled: true              # so atua se o M1 da HFM estiver importado (celula 4C do notebook)
+  min_days: 120
+  gap_days: 2
+  min_trades: 30
+  min_pf: 1.0                # simulador de velas e pessimista (SL antes do TP); isto so descarta perdedores claros
+
+notify:                      # Telegram (opcional): TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID nos Secrets/ambiente. Nunca no repositorio.
+  enabled: true

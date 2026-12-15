@@ -11,6 +11,7 @@ import bootstrap  # noqa
 import ai_duo as ai_mod
 import cpu_manager
 import data_inventory
+import bar_store
 import tick_store
 import importers
 import live_monitor
@@ -59,7 +60,8 @@ class Controller:
         pc = self.cfg["settings"]["periods"]
         res = cpu_manager.worker_limits(self.cfg["settings"]["parallel"], cpu_manager.detect_resources())
         return {"sources": self._inv[1], "resources": res, "defaults": pc, "presets": list(PRESETS),
-                "symbol": self.symbol, "search_defaults": self.cfg["settings"]["search"]}
+                "symbol": self.symbol, "search_defaults": self.cfg["settings"]["search"],
+                "bars": bar_store.available(self.root, self.symbol)}
 
     def preview(self, p):
         a, b = _ms(p["date_from"]), _ms(p["date_to"], True)
@@ -171,7 +173,7 @@ class Controller:
                 names = ", ".join(f"{a.name}={a.model}" for a in duo.ais) or "nenhuma IA disponivel (confira as chaves)"
                 mon.event("ia", "IAs ativas: " + names)
             res = orchestrator.run_pipeline(self.root, mon.s["run_id"], cfg2, source=src, ds=ds, period=period, n_workers=nw, ai_duo=duo,
-                                            quick=bool(p.get("quick", True)), monitor=mon, overrides=ov,
+                                            quick=bool(p.get("quick", True)), monitor=mon, overrides=ov, prescreen=bool(p.get("prescreen", True)),
                                             test_mode=self.test_mode, log=lambda *a: None)
             self.job.update(state="done", note="teste concluido", summary=res["summary"])
         except live_monitor.StopRequested:

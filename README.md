@@ -39,3 +39,18 @@ chave (maior versão/nível) e pode ser trocado no painel.
 - Não existe garantia de achar vantagem no XAUUSD; metas de US$ 5–50/dia são indicador de pesquisa.
 - O EA gerado precisa ser compilado e conferido no Strategy Tester da HFM (ticks reais) antes de qualquer uso.
 - Divisor de preço da Dukascopy (1000 para XAUUSD) tem trava de sanidade, mas confirme no primeiro dia baixado.
+
+
+## Dados reais da HFM do sistema antigo e pré-triagem M1
+
+O sistema antigo (nubi_fabrica) tinha **velas M1 reais da HFM (jul/2022 a dez/2026)** e **barras de 1 s com bid/ask (16/11 a 10/12/2026)**.
+Elas entram aqui como fontes de **resolução de barra** (`01_DATA/bar_store.py`, célula 4C do notebook), com SHA-256 e procedência rotulada.
+Conferido nos dados reais: fuso do servidor (abertura semanal domingo 22:00/23:00 UTC conforme o horário de verão) e M1 × 1 s idênticos no período comum.
+
+- **Pré-triagem (etapa 0):** cada genoma é simulado nas velas M1 *anteriores ao in-sample dos ticks* (regra pessimista: SL antes do TP na mesma barra,
+  compra no ASK, spread, comissão, slippage, lote mínimo). Só quem não perde claramente segue para o teste em ticks. Nos dados reais: ~0,02 s por genoma
+  em 948 dias e ~14% de aprovação, ou seja, ~86% dos testes caros em ticks são evitados.
+- **Sem vazamento:** a pré-triagem só vê dados *antes* do in-sample; validação, cofre e Monte Carlo continuam só em ticks.
+- **Nunca aprova:** velas não veem a ordem real dos ticks (o sistema antigo superestimou o lucro ~5x). Aprovação = ticks + cofre + regras estatísticas.
+- **Estabilidade:** o relatório de cada finalista inclui % de blocos de 30 dias positivos, pior bloco, Sharpe diário e 5 janelas cronológicas.
+- **Telegram (opcional):** `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` nos Secrets do Colab; o token nunca vai para arquivo/log/GitHub.

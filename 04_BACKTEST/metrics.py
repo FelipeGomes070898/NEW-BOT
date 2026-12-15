@@ -35,3 +35,29 @@ def compute_metrics(tr, t_ms, equity0, days_total):
              daily_sharpe=float(full.mean() / full.std() * np.sqrt(252)) if full.std() > 0 else 0.0,
              R=R.astype(np.float32).tolist() if n <= 20000 else None)
     return m
+
+
+def quality_report(tr, t_ms, equity0=1000.0):
+    """Estabilidade (portada do sistema antigo): % de meses positivos, pior mes, Sharpe diario, 5 janelas cronologicas
+    do periodo dos trades e quanto do lucro vem do melhor mes. So descreve; nao aprova nada sozinho."""
+    pnl = np.asarray(tr["pnl"])
+    if len(pnl) == 0:
+        return {"ok": False, "txt": "sem operacoes"}
+    ex = np.asarray(t_ms[np.asarray(tr["exit_i"])]).astype("int64")
+    month = ex // (86_400_000 * 30)           # blocos de 30 dias (evita depender de calendario)
+    um, inv = np.unique(month, return_inverse=True)
+    mp = np.bincount(inv, weights=pnl)
+    day = ex // 86_400_000
+    ud, di = np.unique(day, return_inverse=True)
+    dp = np.bincount(di, weights=pnl)
+    sharpe = float(dp.mean() / dp.std() * np.sqrt(252)) if len(dp) > 2 and dp.std() > 0 else 0.0
+    edges = np.linspace(ex.min(), ex.max() + 1, 6)
+    wins = [float(pnl[(ex >= a) & (ex < b)].sum()) for a, b in zip(edges[:-1], edges[1:])]
+    tot = float(pnl.sum())
+    best = float(mp.max())
+    return {"ok": True, "blocos_30d": int(len(um)), "blocos_positivos_pct": round(float((mp > 0).mean()) * 100, 1),
+            "pior_bloco_usd": round(float(mp.min()), 2), "sharpe_diario": round(sharpe, 2),
+            "janelas_5": [round(w, 2) for w in wins], "janelas_positivas": int(sum(w > 0 for w in wins)),
+            "lucro_melhor_bloco_pct": round(best / tot * 100, 1) if tot > 0 else None,
+            "txt": f"{int((mp > 0).sum())}/{len(um)} blocos de 30d positivos, pior {mp.min():+.0f} US$, "
+                   f"Sharpe diario {sharpe:.2f}, janelas positivas {sum(w > 0 for w in wins)}/5"}

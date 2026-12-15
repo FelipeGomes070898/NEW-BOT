@@ -120,3 +120,28 @@ def test_simulate_runs_and_metrics_consistent():
     if m["n_trades"]:
         assert m["net"] == pytest.approx(float(np.sum(tr["pnl"])))
         assert np.all(tr["exit_i"] > tr["entry_i"])
+
+
+def test_bar_engine_tracks_tick_engine_and_is_not_optimistic():
+    import numpy as np
+    import config_loader
+    import cost_model
+    import execution_simulator as sim
+    import strategy_generator as sg
+    from helpers import dataset, base_from_ticks
+    cfg = config_loader.load_all()
+    costs = cost_model.from_config(cfg["market"], cfg["risk"])
+    ds = dataset(days=150, step_s=3, seed=3, structure=False)
+    tc = sim.SliceContext(ds)
+    bc = sim.BarContext(base_from_ticks(np.asarray(ds.t), np.asarray(ds.bid), np.asarray(ds.ask), 60))
+    a, b = [], []
+    for g in sg.generate_population(40, 1):
+        m1, m2 = sim.simulate(g, tc, costs), sim.simulate(g, bc, costs)
+        if m1["n_trades"] >= 10:
+            a.append(m1["net"])
+            b.append(m2["net"])
+            assert abs(m2["n_trades"] - m1["n_trades"]) <= max(3, 0.15 * m1["n_trades"])
+    assert len(a) >= 8
+    assert np.corrcoef(a, b)[0, 1] > 0.9
+    # a regra pessimista nao pode inflar o resultado: media do motor de barras <= media de ticks + folga pequena
+    assert np.mean(b) <= np.mean(a) + 0.1 * abs(np.mean(a)) + 20
