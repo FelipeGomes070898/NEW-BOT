@@ -142,3 +142,47 @@ def test_fast_download_resume_and_verify(tmp_path, monkeypatch):
     f = sorted(glob.glob(str(tmp_path / "01_DATA/RAW_TICKS/_original/**/*.bi5"), recursive=True))[0]
     open(f, "ab").write(b"x")
     assert importers.verify_downloads(root, "XAUUSD")
+
+
+class _ThrottledSession:
+    """Servidor falso que devolve 503 quando passa de LIMIT req/s (janela de 1 s) e 404 apos 22h."""
+    def __init__(self, limit=60):
+        import threading
+        self.limit, self.hits, self.lock, self.n503, self.n = limit, [], threading.Lock(), 0, 0
+
+    def get(self, url, timeout=0):
+        import re
+        import time as _t
+        y, m, d, h = map(int, re.findall(r"/(\d{4})/(\d{2})/(\d{2})/(\d{2})h_", url)[0])
+        now = _t.time()
+        with self.lock:
+            self.n += 1
+            self.hits = [t for t in self.hits if now - t < 1.0]
+            if len(self.hits) >= self.limit:
+                self.n503 += 1
+                return _Resp(503)
+            self.hits.append(now)
+        if h > 22:
+            return _Resp(404)
+        recs = [(i * 1000, 2000123 + i, 2000023 + i, 1.0, 1.0) for i in range(h + 2)]
+        return _Resp(200, lzma.compress(b"".join(struct.pack(">IIIff", *r) for r in recs)))
+
+
+def test_download_adapts_to_server_rate_limit_without_losing_hours(tmp_path, monkeypatch):
+    fake = _ThrottledSession(limit=60)
+    monkeypatch.setattr(importers, "_make_session", lambda pool: fake)
+    prog = []
+    failed = importers.dukascopy_download(str(tmp_path), "XAUUSD", "2024-01-02", "2024-01-06", workers=16, log=lambda *a: None,
+                                          progress=prog.append, rate0=400, rate_max=800, cool=0.05)
+    assert failed == []                                   # nenhuma hora perdida mesmo com 503 em rajada
+    man = tick_store.read_manifest(str(tmp_path), "XAUUSD", "dukascopy")
+    assert all(not v["suspect"] for v in man["day_status"].values()) and len(man["day_status"]) == 4
+    assert fake.n503 > 0 and prog[-1]["throttles"] > 0    # o limite foi atingido e o controle reagiu
+    assert importers.verify_downloads(str(tmp_path), "XAUUSD") == []
+
+
+def test_closed_sunday_hours_are_not_requested(tmp_path, monkeypatch):
+    fake = _ThrottledSession(limit=10_000)
+    monkeypatch.setattr(importers, "_make_session", lambda pool: fake)
+    importers.dukascopy_download(str(tmp_path), "XAUUSD", "2024-01-07", "2024-01-08", log=lambda *a: None, rate0=1000, rate_max=2000)
+    assert fake.n == 4                                    # domingo 07/01: so as horas 20-23 UTC

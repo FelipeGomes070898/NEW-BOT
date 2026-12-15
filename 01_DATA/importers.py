@@ -35,11 +35,14 @@ def decode_bi5(raw, hour_start_ms, price_divisor):
 
 
 class _Gate:
-    """Limite de concorrencia ADAPTATIVO: cai pela metade ao ver 429/503/timeouts e sobe aos poucos quando tudo vai bem."""
+    """Controle de taxa ADAPTATIVO (estilo TCP): partida lenta ate o servidor reclamar; ao receber 429/503/timeout,
+    reduz a taxa pela metade e PAUSA TODOS os workers (cooldown global, com espera crescente) em vez de cada um
+    insistir sozinho; depois sobe devagar (+15%). Fica sempre logo abaixo do limite do servidor."""
 
-    def __init__(self, start, lo=2):
-        self.limit, self.hi, self.lo = start, start, lo
-        self.active, self.streak, self.throttles = 0, 0, 0
+    def __init__(self, workers, rate0=8.0, rate_max=30.0, cool=1.0):
+        self.limit, self.rate, self.rmax, self.base = workers, float(rate0), float(rate_max), float(cool)
+        self.cool, self.cool_until, self.next_t = float(cool), 0.0, 0.0
+        self.active, self.streak, self.throttles, self.slow_start = 0, 0, 0, True
         self.cv = threading.Condition()
 
     def acquire(self):
@@ -47,19 +50,29 @@ class _Gate:
             while self.active >= self.limit:
                 self.cv.wait()
             self.active += 1
+            now = time.time()
+            start = max(now, self.cool_until, self.next_t)
+            self.next_t = start + 1.0 / self.rate
+        if start > now:
+            time.sleep(start - now)
 
-    def release(self, ok=False, throttled=False):
+    def release(self, ok=False, throttled=False, retry_after=0.0):
         with self.cv:
             self.active -= 1
+            now = time.time()
             if throttled:
                 self.throttles += 1
-                self.limit = max(self.lo, self.limit // 2)
+                self.slow_start = False
+                self.rate = max(0.5, self.rate * 0.5)
+                self.cool = min(30.0, self.cool * 2 if now < self.cool_until + 5 else self.base)
+                self.cool_until = max(self.cool_until, now + max(self.cool, retry_after))
                 self.streak = 0
             elif ok:
+                self.cool = self.base
                 self.streak += 1
-                if self.streak >= 40 and self.limit < self.hi:
-                    self.limit += 1
+                if self.streak >= 10:
                     self.streak = 0
+                    self.rate = min(self.rmax, self.rate * (2.0 if self.slow_start else 1.15))
             self.cv.notify_all()
 
 
@@ -87,7 +100,7 @@ def _get(session, url, timeout):
         return e.code, b"", e.headers.get("Retry-After")
 
 
-def _fetch_hour(sym, ts, retries=6, session=None, gate=None, timeout=30):
+def _fetch_hour(sym, ts, retries=12, session=None, gate=None, timeout=30):
     """(ts, bytes|None, status). status: 'ok' | '404' | descricao do erro. 404 = hora sem dados no servidor.
     Reintenta com espera exponencial + jitter e respeita Retry-After; 429/5xx/rede reduzem a concorrencia."""
     import random
@@ -108,13 +121,15 @@ def _fetch_hour(sym, ts, retries=6, session=None, gate=None, timeout=30):
                     gate.release(ok=True)
                 return ts, b"", "404"
             err = f"HTTP {code}"
-            throttled = code in (429, 503, 502, 504, 500) or code == 403
-            wait = float(ra) if ra and ra.replace(".", "").isdigit() else 0
+            throttled = code in (429, 503, 502, 504, 500, 403)
+            wait = float(ra) if ra and ra.replace(".", "").isdigit() else 0.0
         except Exception as e:  # noqa
-            err, throttled, wait = repr(e)[:80], True, 0
+            err, throttled, wait = repr(e)[:80], True, 0.0
         if gate:
-            gate.release(throttled=throttled)
-        time.sleep(max(wait, min(30, (1.5 ** k) + random.random())))
+            gate.release(throttled=throttled, retry_after=wait)   # a pausa e global: nao dormir aqui
+        else:
+            time.sleep(min(30, (1.5 ** k) + random.random()))
+        time.sleep(random.random() * 0.2)
     return ts, None, err
 
 
@@ -151,8 +166,32 @@ def diagnose_dukascopy(symbol="XAUUSD", day="2025-08-05", hour=12, price_divisor
     return out
 
 
+def benchmark_dukascopy(symbol="XAUUSD", day="2025-08-05", n=24, workers=8):
+    """Mede a saude do servidor para o seu IP: n requisicoes (as 24 horas de um dia) com 'workers' em paralelo.
+    Mostra quantas foram aceitas, quantos 503/429 e a latencia; use para escolher rate_max."""
+    ts0 = pd.Timestamp(f"{day} 00:00", tz="UTC")
+    sess = _make_session(workers + 2)
+    res, t0 = [], time.time()
+    def one(h):
+        url = DUKA_URL.format(sym=symbol, y=ts0.year, m=ts0.month - 1, d=ts0.day, h=h)
+        t = time.time()
+        try:
+            code, body, _ = _get(sess, url, 20)
+        except Exception as e:  # noqa
+            return "erro", time.time() - t
+        return code, time.time() - t
+    with cf.ThreadPoolExecutor(workers) as ex:
+        res = list(ex.map(one, range(n)))
+    el = time.time() - t0
+    codes = {}
+    for c, _ in res:
+        codes[c] = codes.get(c, 0) + 1
+    return {"requisicoes": n, "tempo_s": round(el, 2), "req_por_s": round(n / el, 1), "codigos": codes,
+            "latencia_media_s": round(sum(l for _, l in res) / n, 2)}
+
+
 def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=16, log=print,
-                       progress=None, should_stop=None, batch_days=5, force=False):
+                       progress=None, should_stop=None, batch_days=5, force=False, rate0=8.0, rate_max=30.0, cool=1.0):
     """Download rapido e verificado da Dukascopy.
     - Concorrencia entre dias (pool unico, conexoes reaproveitadas) com ajuste automatico se o servidor limitar.
     - Pre-busca do proximo lote enquanto processa o atual.
@@ -170,12 +209,14 @@ def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=16,
             continue
         todo.append(d)
     n_total, skipped = len(all_days), len(all_days) - len(todo)
-    gate = _Gate(workers)
+    gate = _Gate(workers, rate0, rate_max, cool)
     session = _make_session(workers + 2)
     failed, tot_ticks, tot_bytes, t0, done_days = [], 0, 0, time.time(), skipped
     lock = threading.Lock()
 
     def get(ts):
+        if ts.dayofweek == 6 and ts.hour < 20:       # domingo antes de 20h UTC: mercado do ouro fechado
+            return ts, b"", "fechado", True
         p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}", f"{ts:%H}h_ticks.bi5")
         if os.path.exists(p):
             with open(p, "rb") as f:
@@ -248,7 +289,7 @@ def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=16,
                     progress({"day": f"{day:%Y-%m-%d}", "i": done_days, "n": n_total, "skipped": skipped,
                               "ticks_total": tot_ticks, "hours_failed_total": len(failed), "suspect": bool(suspect),
                               "day_ticks": n, "mb": round(tot_bytes / 1e6, 1), "mbps": round(tot_bytes / 1e6 / el, 2),
-                              "concurrency": gate.limit, "throttles": gate.throttles,
+                              "concurrency": round(gate.rate, 1), "throttles": gate.throttles,
                               "eta_s": round(el / max(done_days - skipped, 1) * (n_total - done_days))})
                 log(f"{day:%Y-%m-%d} {day:%a} ticks={n:,} horas ok={ok_h} vazias={empty_h} falhas={fail_h}"
                     + ("  <-- SUSPEITO (rode de novo)" if suspect else ""))
