@@ -33,7 +33,7 @@ class H(BaseHTTPRequestHandler):
             if "now" in q: dataupdate.STATUS["agora"] = True; dataupdate.STATUS["aplicar"] = q.get("apply", ["0"])[0] == "1"
             return self.send(200, "{}")
         if u.path == "/api/options":
-            groups = {"Indicadores e gatilhos": [k for k in engine.FAMS if k not in engine.CAT_FAM], "Candles / Price Action (engolfo, martelo, estrela, harami, doji...)": [k for k, c in engine.CAT_FAM.items() if c.startswith("Candles")], "Suporte, resistência, Fibonacci, canais, rompimentos": [k for k, c in engine.CAT_FAM.items() if c.startswith("Suporte")], "Horário, sessão e notícias": [k for k, c in engine.CAT_FAM.items() if c.startswith("Horario")], "Filtros (horário, sessão, tendência, volatilidade)": [k for k in engine.data().F if k != "sem filtro"]}
+            groups = {"Indicadores e gatilhos": list(engine.FAMS), "Filtros (horário, sessão, tendência, volatilidade)": [k for k in engine.data().F if k != "sem filtro"]}
             return self.send(200, json.dumps(dict(groups=groups, tps=engine.TPS, sls=engine.SLS, sel=engine.SEL), ensure_ascii=False))
         if u.path == "/api/sel":
             try: engine.set_selection(json.loads(q.get("json", ["{}"])[0])); F.log(-1, "veredito", "seleção da pesquisa: " + ("AUTOMÁTICA (tudo + aprendizado)" if engine.SEL["auto"] else f"manual: {len(engine.sel_fams())} gatilhos, {len(engine.sel_filters())} filtros, TP {engine.sel_tps()}, SL {engine.sel_sls()}, grid {engine.grid_mode()}"))

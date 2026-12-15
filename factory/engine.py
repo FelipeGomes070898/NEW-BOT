@@ -171,12 +171,11 @@ FAMS = {  # nome: {param: (min, max, tipo)}
     "hora_exata": {"lvl": (0, 23, int), "f": (0, 55, int), "g": (0, 1, int)}, "hora_orb": {"lvl": (0, 20, int)},
     "gridrsi": {"n": (5, 30, int), "thr": (55, 85, int), "r": (7, 21, int), "ob": (60, 80, int)},
     "sess_orb": {"lvl": (0, 3, int), "f": (15, 60, int), "g": (0, 1, int)}, "news_cont": {"lvl": (0, 2, int), "k": (1.0, 4.0, float), "g": (0, 3, int)}, "news_fade": {"lvl": (0, 2, int), "k": (1.0, 4.0, float), "g": (0, 3, int)},
-    "martelo_estrela": {}, "harami": {}, "estrela_manha_noite": {}, "doji_break": {}, "marubozu_cont": {},
 }
 CHOICES = {("fib_bounce", "k"): [0.236, 0.382, 0.5, 0.618, 0.786], ("hora_exata", "f"): list(range(0, 60, 5)), ("sess_orb", "f"): [15, 30, 60]}
 
 _MEMO = {}
-NOPARAM = {"martelo_estrela", "harami", "estrela_manha_noite", "doji_break", "marubozu_cont", "engolfo", "pin_bar", "inside_break", "tres_cont", "tres_fade", "dia_abertura", "asia_break", "asia_false"}
+NOPARAM = {"engolfo", "pin_bar", "inside_break", "tres_cont", "tres_fade", "dia_abertura", "asia_break", "asia_false"}
 def trig(fam, p):
     if fam in NOPARAM:
         if fam not in _MEMO: _MEMO[fam] = _trig(fam, p)
@@ -205,19 +204,6 @@ def _trig(fam, p):
         roc = (c - sh(c, g("n"))) / atr; u, dn = cup(roc, g("thr")), cdn(roc, -g("thr")); return (u, dn) if fam == "roc_cont" else (dn, u)
     body = np.abs(c - o); rng = np.where(h - l == 0, np.nan, h - l)
     if fam == "engolfo": return nb((c > o) & (sh(c) < sh(o)) & (c >= sh(o)) & (o <= sh(c))), nb((c < o) & (sh(c) > sh(o)) & (c <= sh(o)) & (o >= sh(c)))
-    if fam == "martelo_estrela":      # martelo (compra, apos queda) / estrela cadente (venda, apos alta)
-        lw = np.minimum(o, c) - l; uw = h - np.maximum(o, c); ok = rng > 0
-        return nb(ok & (lw > 2 * body) & (uw < 0.3 * rng) & (sh(c) < sh(c, 4))), nb(ok & (uw > 2 * body) & (lw < 0.3 * rng) & (sh(c) > sh(c, 4)))
-    if fam == "harami":
-        big = np.abs(sh(c) - sh(o)) >= sh(atr); top = np.maximum(sh(o), sh(c)); bot = np.minimum(sh(o), sh(c)); ins = (np.maximum(o, c) < top) & (np.minimum(o, c) > bot)
-        return nb(big & ins & (sh(c) < sh(o)) & (c > o)), nb(big & ins & (sh(c) > sh(o)) & (c < o))
-    if fam == "estrela_manha_noite":
-        b2 = np.abs(sh(c, 2) - sh(o, 2)); b1 = np.abs(sh(c) - sh(o)); ok = (b2 >= sh(atr, 2)) & (b1 <= 0.5 * b2); mid = (sh(o, 2) + sh(c, 2)) / 2
-        return nb(ok & (sh(c, 2) < sh(o, 2)) & (c > o) & (c > mid)), nb(ok & (sh(c, 2) > sh(o, 2)) & (c < o) & (c < mid))
-    if fam == "doji_break":
-        r1 = sh(h) - sh(l); dj = (r1 > 0) & (np.abs(sh(c) - sh(o)) <= 0.1 * r1); return nb(dj & (c > sh(h))), nb(dj & (c < sh(l)))
-    if fam == "marubozu_cont":
-        mb = (rng > 0) & (body >= 0.85 * rng) & (rng >= 1.2 * sh(atr)); return nb(mb & (c > o)), nb(mb & (c < o))
     if fam == "pin_bar": lw = np.minimum(o, c) - l; uw = h - np.maximum(o, c); return nb((lw > 2 * body) & (lw > 0.5 * rng)), nb((uw > 2 * body) & (uw > 0.5 * rng))
     if fam == "inside_break": ins = (sh(h) < sh(h, 2)) & (sh(l) > sh(l, 2)); return nb(ins & (c > sh(h))), nb(ins & (c < sh(l)))
     if fam in ("tres_cont", "tres_fade"):
@@ -270,20 +256,7 @@ def spec_masks(spec):
     if spec.get("hours"): hm = np.isin(d.hr, spec["hours"]); lg = lg & hm; sg = sg & hm
     return np.flatnonzero(lg), np.flatnonzero(sg)
 
-CAT_FAM = {}
-for _f in ("engolfo", "pin_bar", "martelo_estrela", "harami", "estrela_manha_noite", "doji_break", "marubozu_cont", "inside_break", "tres_cont", "tres_fade", "big_cont", "big_fade"): CAT_FAM[_f] = "Candles/Price Action"
-for _f in ("sr_bounce", "sr_break", "fib_bounce", "donch_break", "donch_false", "chan_rev", "chan_break", "chan_trend"): CAT_FAM[_f] = "Suporte-Resistencia/Price Action"
-for _f in ("hora_exata", "hora_orb", "sess_orb", "news_cont", "news_fade", "dia_abertura", "asia_break", "asia_false"): CAT_FAM[_f] = "Horario-Sessao"
-def categoria(s):
-    cats = [CAT_FAM.get(s["fam"], "Indicador")] + ([CAT_FAM.get(s["fam2"], "Indicador")] if s.get("fam2") else [])
-    if s.get("filters"): cats.append("Filtros")
-    c = " + ".join(dict.fromkeys(x for x in cats if x != "Filtros")) if len(set(cats) - {"Filtros"}) else cats[0]
-    return ("GRID " + c) if "grid" in s else c
-
 def spec_name(s):
-    return f"[{categoria(s)}] " + _spec_name(s)
-
-def _spec_name(s):
     p = ",".join(f"{k}={v}" for k, v in s["p"].items()); f = "+".join(s["filters"]) or "sem filtro"
     if s.get("fam2"): p += ") + " + s["fam2"] + "(" + ",".join(f"{k}={v}" for k, v in s["p2"].items())
     if s.get("day"): f += f" | dia +{s['day']['g']}%/-{s['day']['l']}%"
