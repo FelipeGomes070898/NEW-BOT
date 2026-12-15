@@ -12,12 +12,8 @@ TPS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0]; SLS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0
 PER = {"TREINO": ("2022-07-01", "2024-07-01"), "VALID": ("2024-07-01", "2025-07-01"), "TESTE": ("2025-07-01", "2026-06-01"), "HOLDOUT": ("2026-06-01", "2027-01-01")}   # HOLDOUT: so os finalistas o veem, 1 vez, no fim do funil
 
 # ------------------------------------------------------------------ dados
-EXT_CSV = os.path.join(ROOT, "XAUUSD_M1_ext.csv")      # barras novas (HFM csv / Dukascopy) acrescentadas depois da ultima barra do arquivo original
 def load_m5():
     d = pd.read_csv(CSV); d["t"] = pd.to_datetime(d.datetime, format="%Y.%m.%d %H:%M"); d = d.set_index("t")
-    if os.path.exists(EXT_CSV):
-        e = pd.read_csv(EXT_CSV); e["t"] = pd.to_datetime(e.datetime, format="%Y.%m.%d %H:%M"); e = e.set_index("t")[d.columns.drop("datetime")]
-        d = pd.concat([d, e[~e.index.isin(d.index)]]).sort_index()
     r = d.resample("5min").agg({"open": "first", "high": "max", "low": "min", "close": "last", "spread": "mean"}).dropna()
     r["spread"] = r.spread / 100.0
     c, h, l = r.close, r.high, r.low
@@ -37,10 +33,8 @@ class Data:
         self._filters()
 
     def _outcomes(self):
-        for cp in (CACHE, os.path.join(HERE, f"fact_out_{self.n}.npz")):      # cache do repositorio (dados originais) ou o gerado apos dados novos; so vale se o tamanho bater
-            if os.path.exists(cp):
-                z = np.load(cp)
-                if "R1_0.5_0.5" in z.files and len(z["R1_0.5_0.5"]) == self.n: self.R = {k: z[k] for k in z.files if k[0] == "R"}; self.K = {k: z[k] for k in z.files if k[0] == "K"}; return
+        if os.path.exists(CACHE):
+            z = np.load(CACHE); self.R = {k: z[k] for k in z.files if k[0] == "R"}; self.K = {k: z[k] for k in z.files if k[0] == "K"}; return
         n = self.n; R = {}; K = {}
         for side in (1, -1):
             ent = np.full(n, np.nan); ent[:-1] = self.O[1:] + (self.S[1:] if side == 1 else 0.0)
@@ -55,8 +49,7 @@ class Data:
                 rest = ~done & ~np.isnan(ent); jj = np.minimum(np.arange(n) + N_AHEAD, n - 1)
                 px = self.C[jj] if side == 1 else self.C[jj] + self.S[jj]; res[rest] = ((px - ent) * side / sl)[rest]
                 R[f"R{side}_{tp_k}_{sl_k}"] = res; K[f"K{side}_{tp_k}_{sl_k}"] = kex
-        for old in glob.glob(os.path.join(HERE, "fact_out_*.npz")): os.remove(old)
-        np.savez_compressed(os.path.join(HERE, f"fact_out_{n}.npz"), **R, **K); self.R, self.K = R, K
+        np.savez_compressed(CACHE, **R, **K); self.R, self.K = R, K
 
     def _filters(self):
         b = self.b; c = b.close; hr = pd.Series(self.hr, b.index); one = np.ones(self.n, bool); F = {"sem filtro": (one, one)}
@@ -77,22 +70,10 @@ class Data:
         self.F = F
 
 D = None
-import threading as _th
-_DLOCK = _th.RLock()
 def data():
     global D
-    if D is None:
-        with _DLOCK:
-            if D is None: D = Data()
+    if D is None: D = Data()
     return D
-
-def reset_data():
-    """descarta os dados e todos os caches de indicadores para recarregar (depois de dados novos)"""
-    global D
-    with _DLOCK:
-        D = None; _MEMO.clear()
-        for v in list(globals().values()):
-            if callable(getattr(v, "cache_clear", None)): v.cache_clear()
 
 # ------------------------------------------------------------------ indicadores (cache)
 def _ew(x, a): return pd.Series(x).ewm(alpha=a, adjust=False).mean().values
@@ -748,16 +729,12 @@ def bank_table(spec, lo, hi):
     tab = {b: best_lot2(spec, b, full(b), te(b)) for b in CFG["banks"]}; return tab, max(tab.values(), key=lambda r: r["daily"])
 
 # ------------------------------------------------------------------ fabrica (threads + estado)
-def _datastat():
-    try:
-        import dataupdate; return dict(dataupdate.STATUS, bars=data().n)
-    except Exception: return {}
 def _init_proc(): data()
 def eval_task(spec, seed): return evaluate(spec, random.Random(seed))
 
 class Factory:
     def __init__(self, workers=10, procs=0):
-        self.procs = procs; self.total = os.cpu_count() or 1; self.cores = max(1, min(procs or 1, self.total)); self.cv = threading.Condition(); self.busy = 0; self.org = {}; self.ai = {}; self.seen = set(); self.hold = False; self.inflight = 0; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
+        self.procs = procs; self.total = os.cpu_count() or 1; self.cores = max(1, min(procs or 1, self.total)); self.cv = threading.Condition(); self.busy = 0; self.org = {}; self.ai = {}; self.seen = set(); self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, holdout=0, meta=0); self.hall = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
@@ -815,39 +792,14 @@ class Factory:
         except Exception: pass
         self.log(-1, "veredito", f"núcleos em uso: {self.cores} de {self.total}")
 
-    def n_bars(self): return data().n
-
     def run_eval(self, spec, seed, rng):
+        if not self.pool: return evaluate(spec, rng)
         with self.cv:
-            while self.hold and not self.stop: self.cv.wait(0.5)      # dados sendo recarregados: espera
-            self.inflight += 1
-        try:
-            if not self.pool: return evaluate(spec, rng)
-            with self.cv:
-                while self.busy >= self.cores and not self.stop: self.cv.wait(0.5)
-                self.busy += 1
-            try: return self.pool.submit(eval_task, spec, seed).result()
-            finally:
-                with self.cv: self.busy -= 1; self.cv.notify_all()
+            while self.busy >= self.cores and not self.stop: self.cv.wait(0.5)
+            self.busy += 1
+        try: return self.pool.submit(eval_task, spec, seed).result()
         finally:
-            with self.cv: self.inflight -= 1; self.cv.notify_all()
-
-    def reload_data(self):
-        """recarrega os dados (com as barras novas) sem desligar a fabrica: segura novos testes, espera os em andamento, refaz os caches e o pool"""
-        with self.cv:
-            self.hold = True; t0 = time.time()
-            while self.inflight > 0 and time.time() - t0 < 900: self.cv.wait(1.0)
-        try:
-            old = data().n
-            if self.pool is not None: self.pool.shutdown(wait=True); self.pool = None
-            reset_data(); n = data().n; self._dser.clear(); self.seen.clear()
-            if self.procs > 0:
-                from concurrent.futures import ProcessPoolExecutor
-                self.pool = ProcessPoolExecutor(max_workers=max(self.total, self.procs), initializer=_init_proc)
-            self.log(-1, "veredito", f"dados recarregados: {old} → {n} barras M5 (até {data().idx[-1]:%d/%m/%Y %H:%M}); o holdout final agora cobre desde 01/06/2026 até essa data")
-        except Exception as e: self.log(-1, "erro", f"recarregar dados: {type(e).__name__}")
-        finally:
-            with self.cv: self.hold = False; self.cv.notify_all()
+            with self.cv: self.busy -= 1; self.cv.notify_all()
 
     def inject(self, specs, origem="LLM"):
         n = 0
@@ -985,4 +937,4 @@ class Factory:
         lv = self.learn_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), sel=dict(SEL), data=_datastat(), cores=self.cores, total_cores=self.total, org={k: list(v) for k, v in self.org.items()}, ai=json.loads(json.dumps(self.ai, default=str)), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), sel=dict(SEL), cores=self.cores, total_cores=self.total, org={k: list(v) for k, v in self.org.items()}, ai=json.loads(json.dumps(self.ai, default=str)), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))

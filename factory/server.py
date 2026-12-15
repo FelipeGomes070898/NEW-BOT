@@ -24,14 +24,6 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path); q = parse_qs(u.query)
         if u.path in ("/", "/index.html"): return self.send(200, open(os.path.join(HERE, "static", "index.html"), "rb").read(), "text/html")
         if u.path == "/api/state": return self.send(200, json.dumps(F.snapshot(int(q.get("since", ["0"])[0])), default=lambda o: o.item() if hasattr(o, "item") else str(o)))
-        if u.path == "/api/data":
-            import dataupdate; return self.send(200, json.dumps(dict(dataupdate.STATUS, bars=engine.data().n), default=str))
-        if u.path == "/api/data_set":
-            import dataupdate
-            for k, key in (("auto", "auto"), ("duka", "duka"), ("folder", "folder")):
-                if k in q: dataupdate.STATUS[key] = q[k][0] == "1"
-            if "now" in q: dataupdate.STATUS["agora"] = True; dataupdate.STATUS["aplicar"] = q.get("apply", ["0"])[0] == "1"
-            return self.send(200, "{}")
         if u.path == "/api/options":
             groups = {"Indicadores e gatilhos": list(engine.FAMS), "Filtros (horário, sessão, tendência, volatilidade)": [k for k in engine.data().F if k != "sem filtro"]}
             return self.send(200, json.dumps(dict(groups=groups, tps=engine.TPS, sls=engine.SLS, sel=engine.SEL), ensure_ascii=False))
@@ -58,9 +50,6 @@ if __name__ == "__main__":
     try:
         import telegram_notify; telegram_notify.digest_loop(F.snapshot, log=lambda m: F.log(-1, 'veredito', m))
     except Exception as e: print('Telegram desligado:', e)
-    try:
-        import dataupdate; dataupdate.start(F)
-    except Exception as e: print("Atualizador de dados desligado:", e)
     try:
         import llm_ideas; llm_ideas.start(F)
     except Exception as e: print("LLM desligado:", e)

@@ -7,8 +7,3 @@ factory/mt5_out/
 factory/server.log
 __pycache__/
 *.pyc
-# dados baixados em execucao (a copia segura fica no Drive)
-XAUUSD_M1_ext.csv
-XAUUSD_M1_ext_meta.json
-dados_novos/
-factory/fact_out_*.npz
