@@ -4,7 +4,7 @@ import os, sys, json, urllib.request
 MT5 = os.environ.get("FAB_MT5") or (os.path.expandvars(r"%APPDATA%\MetaQuotes\Terminal\E3E3B02889D32F38295D39BF94B6AD4A\MQL5") if os.name == "nt" else os.path.join(os.path.dirname(os.path.abspath(__file__)), "mt5_out", "MQL5"))
 for _d in ("Experts", "Include"): os.makedirs(os.path.join(MT5, _d), exist_ok=True)
 FAM_ID = ["rsi_rev", "rsi_mom", "stoch_rev", "cci_rev", "cci_mom", "macd_hist", "macd_zero", "ema_cross", "price_ema", "pullback_ema", "donch_break", "donch_false", "bb_rev", "bb_break",
-          "roc_cont", "roc_fade", "engolfo", "pin_bar", "inside_break", "tres_cont", "tres_fade", "big_cont", "big_fade", "di_cross", "keltner_break", "keltner_rev", "dia_abertura", "asia_break", "asia_false", "fib_bounce", "sr_bounce", "sr_break", "chan_rev", "chan_break", "chan_trend", "hora_exata", "hora_orb", "sess_orb", "news_cont", "news_fade", "gridrsi"]
+          "roc_cont", "roc_fade", "engolfo", "pin_bar", "inside_break", "tres_cont", "tres_fade", "big_cont", "big_fade", "di_cross", "keltner_break", "keltner_rev", "dia_abertura", "asia_break", "asia_false", "fib_bounce", "sr_bounce", "sr_break", "chan_rev", "chan_break", "chan_trend", "hora_exata", "hora_orb", "sess_orb", "news_cont", "news_fade", "gridrsi", "martelo_estrela", "harami", "estrela_manha_noite", "doji_break", "marubozu_cont"]
 FILT_ID = ["sem filtro", "tendencia EMA288", "contra EMA288", "tendencia EMA2400", "contra EMA2400", "EMA50 inclinada", "ADX>20", "ADX<20", "vol alta", "vol baixa", "hora 7-12", "hora 13-17", "hora 7-17", "hora 0-6", "hora 13-20", "custo<0.12ATR"] + [f"janela {a}-{a + 2}" for a in range(0, 24, 2)] + ["abertura Tóquio 2h", "abertura Londres 1h", "abertura Londres 2h", "pré-NY", "abertura NY dados 1h", "abertura NYSE 2h", "pós-notícia", "evitar notícias", "dia NFP", "sem NFP", "segunda", "sexta", "ter-qui"]
 PNAMES = ["n", "lvl", "f", "s", "g", "a", "b", "k", "thr", "adx"]
 
@@ -135,6 +135,14 @@ int Signal(int fam, double n, double lvl, double f, double s, double g, double a
          if(!any) return 0; double c1 = gClose[i - 1];
          if((int)g == 0) { if(c > hi && c1 <= hi) return 1; if(c < lo && c1 >= lo) return -1; }
          else { if(l < lo && c > lo) return 1; if(h > hi && c < hi) return -1; } return 0; }
+      case 41: { double lw = MathMin(o, c) - l, uw = h - MathMax(o, c); if(rng <= 0) return 0;
+         if(lw > 2 * body && uw < 0.3 * rng && gClose[i - 1] < gClose[i - 4]) return 1; if(uw > 2 * body && lw < 0.3 * rng && gClose[i - 1] > gClose[i - 4]) return -1; return 0; }
+      case 42: { double b1 = MathAbs(gClose[i - 1] - gOpen[i - 1]); if(b1 < 1.0 * atr) return 0; double top1 = MathMax(gOpen[i - 1], gClose[i - 1]), bot1 = MathMin(gOpen[i - 1], gClose[i - 1]);
+         if(gClose[i - 1] < gOpen[i - 1] && c > o && MathMax(o, c) < top1 && MathMin(o, c) > bot1) return 1; if(gClose[i - 1] > gOpen[i - 1] && c < o && MathMax(o, c) < top1 && MathMin(o, c) > bot1) return -1; return 0; }
+      case 43: { double b2 = MathAbs(gClose[i - 2] - gOpen[i - 2]), b1 = MathAbs(gClose[i - 1] - gOpen[i - 1]); if(b2 < 1.0 * atr || b1 > 0.5 * b2) return 0; double mid = (gOpen[i - 2] + gClose[i - 2]) / 2;
+         if(gClose[i - 2] < gOpen[i - 2] && c > o && c > mid) return 1; if(gClose[i - 2] > gOpen[i - 2] && c < o && c < mid) return -1; return 0; }
+      case 44: { double r1 = gHigh[i - 1] - gLow[i - 1], b1 = MathAbs(gClose[i - 1] - gOpen[i - 1]); if(r1 <= 0 || b1 > 0.1 * r1) return 0; if(c > gHigh[i - 1]) return 1; if(c < gLow[i - 1]) return -1; return 0; }
+      case 45: { if(rng <= 0 || body < 0.85 * rng || rng < 1.2 * gAtr[i - 1]) return 0; return c > o ? 1 : -1; }
       case 40: { int nn = (int)n, rr = (int)lvl; if(i < nn + 2) return 0; RsiArr(rr, arr);
          double b0 = 0, b1 = 0; for(int j = i - nn + 1; j <= i; j++) if(gClose[j] > gOpen[j]) b0++; for(int j = i - nn; j <= i - 1; j++) if(gClose[j] > gOpen[j]) b1++;
          double f0 = b0 / nn, f1 = b1 / nn, th = thr / 100.0, ob = f;

@@ -56,6 +56,7 @@ button,input{pointer-events:auto}
     <button class="btn" onclick="selAll(1)">marcar tudo</button> <button class="btn" onclick="selAll(0)">limpar</button> <button class="btn on" onclick="selApply()">aplicar</button></div>
     <div style="margin-top:4px">Nada marcado numa lista = automático para aquela lista. O timeframe é M5 (o motor e os EAs exportados são M5).</div></div></div></div>
   <div class="g"><h2>🤖 Duas IAs (só propõem; o funil estatístico aprova)</h2><div id="ai" class="warn" style="line-height:1.6">carregando…</div></div>
+  <div class="g"><h2>📡 Dados do mercado (baixa em segundo plano enquanto gera)</h2><div id="dados" class="warn" style="line-height:1.6">carregando…</div></div>
   <div class="g"><h2>🧠 Aprendizado (horas e famílias que dão certo)</h2><div id="learn" class="warn" style="line-height:1.5">juntando dados…</div></div>
   <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>Robô selecionado <span class="warn">(clique num operador)</span></h2><div class="sel" id="sel">Clique em um operador na sala.</div></div>
  </div>
@@ -146,6 +147,8 @@ function applyState(st){
  const h=document.getElementById('hall');if(st.hall.length)h.innerHTML=st.hall.slice().reverse().map(r=>`<div><b>#${r.rid}</b> ${r.name}<br>${r.verdict} · US$${r.daily}/dia · conta US$${r.final}</div>`).join('');
  const cs=document.getElementById('cores');if(cs&&st.total_cores&&cs.options.length!==st.total_cores){cs.innerHTML='';for(let i=1;i<=st.total_cores;i++)cs.add(new Option(i+(i===st.total_cores?' (todos)':''),i))}
  if(cs&&document.activeElement!==cs)cs.value=st.cores;
+ {const D=st.data||{};const cb=(k,t)=>`<label style="cursor:pointer"><input type="checkbox" ${D[k]?'checked':''} onchange="fetch('/api/data_set?${k}='+(this.checked?1:0))"> ${t}</label>`;
+ document.getElementById('dados').innerHTML=`Última barra M1: <b>${D.last_bar||'—'}</b> · ${D.bars||'?'} barras M5 · estado: <b>${D.state||'—'}</b>${D.erro?' · erro: '+D.erro:''}<br>Barras novas: ${D.ext_bars||0} ${D.fontes?JSON.stringify(D.fontes):''}${D.calib?`<br>Calibração HFM×Dukascopy (24 h): dif. de preço ${D.calib.dif_preco_abs} · spread HFM ${D.calib.spread_hfm} vs ${D.calib.spread_duka} (+${D.calib.spread_add} aplicado)`:''}<br>${cb('auto','atualizar sozinho (10 min)')} · ${cb('duka','Dukascopy (preço aproximado)')} · ${cb('folder','pasta dados_novos (CSV da HFM)')}<br><button onclick="fetch('/api/data_set?now=1')">Baixar agora</button> <button onclick="fetch('/api/data_set?now=1&apply=1')">Baixar e aplicar nos testes</button>`;}
  const A=st.ai||{},O=st.org||{};document.getElementById('ai').innerHTML=['claude','gemini'].map(k=>{const a=A[k];if(!a)return '';const o=O['IA '+(k==='claude'?'Claude':'Gemini')]||[0,0];
   return `<div><b style="color:#e2e8f0">${a.label}</b> · ${a.model} · ${a.has_key?`<label><input type="checkbox" ${a.on?'checked':''} onchange="fetch('/api/set?ai_${k}='+(this.checked?1:0))"> ativa</label>`:'<span style="color:#fb7185">sem chave (Secrets)</span>'}<br>ideias enviadas: ${a.sent||0} · testadas: ${o[0]} · passaram: ${o[1]}${a.last?' · última '+a.last:''}${a.erro?' · <span style="color:#fb7185">'+a.erro+'</span>':''}</div>`}).join('')||'IAs desligadas';
  drawBig(st);
