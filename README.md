@@ -14,6 +14,12 @@ de procedência sintética (`FakeDataError`), não cria candles sem ticks e não
 A célula 6a abre uma janela externa com os robôs sendo gerados e testados em tempo real (`03_PARALLEL_ENGINE/dashboard`).
 Para ver de outro lugar, abra `index.html?src=<URL do status.json>`.
 
+## Duas IAs (Claude Sonnet + Gemini)
+Chaves nos Secrets do Colab: `ANTHROPIC_API_KEY` e `GEMINI_API_KEY`. Cada IA propõe robôs em lote (só com resultados in-sample),
+a outra revisa e pode vetar; depois da execução ambas escrevem um parecer (somente relatório). Nenhuma IA aprova robô e nenhuma vê
+dados de validação/cofre durante a geração. Claude usa só Sonnet (`claude_model` no `settings.yaml`); o Gemini é descoberto pela sua
+chave (maior versão/nível) e pode ser trocado no painel.
+
 ## O que está pronto e testado (22 testes automatizados)
 - Armazenamento Parquet (ano/mês/dia) com checksum SHA-256, validação de ordem/duplicatas/spread/lacunas.
 - Importador Dukascopy (.bi5 original preservado) e do CSV exportado pelo MT5 da HFM (`ExportTicks.mq5`), conversão
