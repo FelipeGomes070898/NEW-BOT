@@ -1,0 +1,51 @@
+# XAU QUANT AI ENGINE - configuracao geral
+symbol: XAUUSD
+broker: HFM            # HF Markets
+history_years: 5
+random_seed: 42
+data_source_priority: [hfm_mt5, dukascopy]   # primeira = fonte principal dos testes
+timeframes_signal: [M5, M15, M30, H1]        # sinais so em candles formados por ticks reais
+
+parallel:
+  max_workers: auto        # auto = nucleos medidos na sessao - reserve_cores (8 nucleos -> 7). No painel voce escolhe.
+  reserve_cores: 1
+  ram_fraction: 0.75       # fracao maxima da RAM disponivel
+  chunk_size: 32
+  checkpoint_every: 200    # resultados entre commits no SQLite
+
+periods:                   # divisao CRONOLOGICA (nunca embaralhada)
+  holdout_months: 6        # COFRE: ultimos N meses, usado so para finalistas
+  in_sample_frac: 0.6      # parte inicial do desenvolvimento
+  validation_folds: 4      # janelas sequenciais apos o in-sample
+  embargo_days: 2          # folga entre janelas
+
+search:
+  population: 1500
+  generations: 4
+  elite_frac: 0.1
+  mutation_rate: 0.3
+  min_trades_screen: 60
+  top_k_validation: 150
+  top_k_vault: 15
+  max_hold_bars_choices: [6, 12, 24, 48]
+
+monte_carlo:
+  n_sims: 5000
+
+ai:                          # duas IAs (chaves: ANTHROPIC_API_KEY e GEMINI_API_KEY nos Secrets do Colab)
+  enabled: true
+  claude_model: claude-sonnet-5-5   # somente Sonnet
+  gemini_model: auto                # auto = melhor modelo Gemini disponivel na SUA chave (pode escolher no painel)
+  proposals_per_ai: 15              # robos propostos por IA a cada geracao (chamadas em lote, nao por backtest)
+  max_tokens: 4000
+  timeout_s: 120
+
+prescreen:                   # pre-triagem em velas M1 REAIS da HFM, so no periodo anterior ao in-sample dos ticks
+  enabled: true              # so atua se o M1 da HFM estiver importado (celula 4C do notebook)
+  min_days: 120
+  gap_days: 2
+  min_trades: 30
+  min_pf: 1.0                # simulador de velas e pessimista (SL antes do TP); isto so descarta perdedores claros
+
+notify:                      # Telegram (opcional): TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID nos Secrets/ambiente. Nunca no repositorio.
+  enabled: true

@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>XAU QUANT AI ENGINE — Painel ao vivo</title>
+<style>
+:root{--bg:#0e1116;--card:#161b22;--bd:#262d38;--tx:#e6edf3;--mut:#8b96a5;--ok:#3fb950;--bad:#f85149;--warn:#d29922;--acc:#58a6ff;--gold:#e3b341}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--bd);background:#0b0e13;position:sticky;top:0;z-index:2}
+h1{font-size:16px;margin:0;letter-spacing:.5px}h1 b{color:var(--gold)}
+.pill{padding:3px 10px;border-radius:99px;background:#1f2630;color:var(--mut);font-size:12px}
+.pill.live{color:var(--ok)}.pill.live:before{content:"● ";animation:b 1.2s infinite}@keyframes b{50%{opacity:.2}}
+.pill.off{color:var(--bad)}.pill.done{color:var(--acc)}
+main{padding:16px 20px;display:grid;gap:14px;grid-template-columns:repeat(12,1fr)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;min-width:0}
+.card h2{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--mut);font-weight:600}
+.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}.c3{grid-column:span 3}
+@media(max-width:1000px){.c8,.c7,.c6,.c5,.c4,.c3{grid-column:span 12}}
+.banner{background:#3a2a05;border:1px solid #6b4e0a;color:#f0c75e;padding:8px 12px;border-radius:8px;font-size:13px}
+.banner.red{background:#3b1215;border-color:#7a2127;color:#ffa198}
+.bar{height:12px;background:#1f2630;border-radius:99px;overflow:hidden}.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--acc),#79c0ff);width:0;transition:width .6s}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.kpi{background:#11161d;border:1px solid var(--bd);border-radius:8px;padding:10px}.kpi small{color:var(--mut);display:block;font-size:11px}.kpi b{font-size:22px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}th{color:var(--mut);font-weight:600;text-align:left;padding:4px 6px;border-bottom:1px solid var(--bd)}
+td{padding:5px 6px;border-bottom:1px solid #1c232d;vertical-align:top}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.pos{color:var(--ok)}.neg{color:var(--bad)}.mut{color:var(--mut)}
+.chip{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;background:#1f2630}
+.f-trend_pullback{background:#12324a;color:#79c0ff}.f-breakout{background:#3a2a05;color:#f0c75e}.f-mean_reversion{background:#2a1a40;color:#d2a8ff}.f-momentum{background:#0f3321;color:#7ee787}.f-price_action{background:#3b1d12;color:#ffa657}
+.tA{background:#0f3321;color:#7ee787}.tB{background:#12324a;color:#79c0ff}.tC{background:#3a2a05;color:#f0c75e}.tREPROVADA{background:#3b1215;color:#ffa198}
+.feed{max-height:330px;overflow:auto}.row{padding:6px 4px;border-bottom:1px solid #1c232d;animation:in .5s}@keyframes in{from{background:#1b2b44}}
+.row .d{color:var(--mut);font-size:11.5px;word-break:break-word}
+.fam{display:grid;grid-template-columns:110px 1fr 70px;gap:8px;align-items:center;margin:6px 0;font-size:12.5px}
+canvas{width:100%;height:70px;display:block}
+.funnel{display:flex;gap:6px;align-items:stretch;flex-wrap:wrap}.fs{flex:1;min-width:110px;background:#11161d;border:1px solid var(--bd);border-radius:8px;padding:8px 10px}.fs small{color:var(--mut);font-size:11px}.fs b{display:block;font-size:20px}
+
+.row2{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:8px 0}.fld{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--mut)}
+input,select{background:#0e1319;color:var(--tx);border:1px solid var(--bd);border-radius:6px;padding:6px 8px;font:inherit}input[type=range]{padding:0;accent-color:var(--acc)}
+button{background:#1f6feb;color:#fff;border:0;border-radius:7px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}button:disabled{opacity:.4;cursor:not-allowed}
+button.sec{background:#262d38;color:var(--tx)}button.stop{background:#8e2a2f}button.go{background:#238636}
+.tl{position:relative;height:26px;background:#11161d;border:1px solid var(--bd);border-radius:6px;overflow:hidden;margin:4px 0}.tl>i{position:absolute;top:0;bottom:0}
+.seg{display:flex;height:34px;border-radius:6px;overflow:hidden;border:1px solid var(--bd);margin:4px 0}.seg>div{display:flex;align-items:center;justify-content:center;font-size:11px;color:#0b0e13;font-weight:700;overflow:hidden;white-space:nowrap}
+.sIS{background:#58a6ff}.sF{background:#bc8cff}.sV{background:#e3b341}.sE{background:#39414d;color:#9aa5b1!important}
+.mini{display:flex;align-items:flex-end;gap:2px;height:34px;margin-top:8px}.mini>i{flex:1;background:#2ea043;border-radius:2px 2px 0 0;min-height:2px}.mini>i.sus{background:#d29922}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--mut);margin-top:4px}.legend b{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.dual{position:relative;height:22px}.dual input{position:absolute;left:0;width:100%;top:0;pointer-events:none;background:none;border:0;-webkit-appearance:none;appearance:none}
+.dual input::-webkit-slider-thumb{pointer-events:auto}.dual input::-moz-range-thumb{pointer-events:auto}
+footer{padding:10px 20px 24px;color:var(--mut);font-size:12px}
+</style></head><body>
+<header><h1>XAU QUANT AI <b>ENGINE</b></h1><span class="pill" id="run">run</span><span class="pill" id="conn">conectando…</span>
+<span class="pill" id="phase" style="color:var(--tx)"></span><span style="flex:1"></span><span class="pill" id="upd"></span></header>
+<main>
+<div class="card c12" id="dataCard" style="display:none"><h2>Dados baixados</h2>
+ <div id="dl" class="kpis"></div>
+ <div class="row2"><span class="fld">Baixar da Dukascopy — de<input type="date" id="dlFrom"></span><span class="fld">até<input type="date" id="dlTo"></span>
+  <button id="btnDl" class="sec">⬇ Baixar período</button></div>
+ <div id="dlProg" style="display:none"><div style="display:flex;justify-content:space-between"><span id="dlTxt"></span><span class="mut" id="dlTxt2"></span></div><div class="bar"><i id="dlBar"></i></div></div>
+ <div class="mut" style="font-size:12px;margin-top:6px">Dados da HFM: importe o CSV do <code>ExportTicks.mq5</code> pela célula 4B do notebook; eles aparecem aqui assim que importados.</div></div>
+<div class="card c12" id="ctlCard" style="display:none"><h2>Testar um período (estilo StrategyQuant)</h2>
+ <div class="row2">
+  <span class="fld">Fonte de dados<select id="src"></select></span>
+  <span class="fld">Data inicial<input type="date" id="dFrom"></span><span class="fld">Data final<input type="date" id="dTo"></span>
+  <span class="fld">Núcleos de CPU: <b id="vCpu">–</b><input type="range" id="cpu" min="1" max="1" value="1"></span>
+  <span class="fld">Intensidade<select id="preset"><option value="rapido">Rápido (200 robôs × 2 gerações)</option><option value="padrao">Padrão (settings.yaml)</option><option value="profundo">Profundo (3000 × 6)</option></select></span>
+ </div>
+ <div class="mut" style="font-size:12px">Janela de dados disponível (arraste para escolher o período):</div>
+ <div class="tl" id="tlAvail"><i id="tlSel" style="background:#1f6feb88;border-left:2px solid #58a6ff;border-right:2px solid #58a6ff"></i></div>
+ <div class="dual"><input type="range" id="rFrom" min="0" max="100" value="0"><input type="range" id="rTo" min="0" max="100" value="100"></div>
+ <div class="row2">
+  <span class="fld">In-sample (geração): <b id="vIs">60%</b><input type="range" id="isFrac" min="30" max="85" value="60"></span>
+  <span class="fld">Janelas de validação: <b id="vFolds">4</b><input type="range" id="folds" min="2" max="8" value="4"></span>
+  <span class="fld">Cofre (teste final), meses: <b id="vVault">6</b><input type="range" id="vault" min="1" max="12" value="6"></span>
+  <span class="fld">Embargo, dias: <b id="vEmb">2</b><input type="range" id="emb" min="0" max="10" value="2"></span>
+ </div>
+ <div class="seg" id="seg"></div>
+ <div class="legend"><span><b class="sIS"></b>In-sample: os robôs nascem e evoluem aqui</span><span><b class="sF"></b>Validação: janelas futuras, parâmetros fixos</span><span><b class="sE"></b>Embargo</span><span><b class="sV"></b>Cofre: teste final, uso único por estratégia</span></div>
+ <div class="row2" id="aiRow">
+  <label><input type="checkbox" id="useAi" checked> Usar as duas IAs (Claude Sonnet + Gemini) para propor e revisar robôs</label>
+  <span class="fld">Modelo Gemini<select id="gmodel"><option value="auto">auto (melhor da sua chave)</option></select></span>
+  <span class="mut" id="aiSt" style="font-size:12px"></span></div>
+ <div class="row2">
+  <label title="Usa as velas M1 reais da HFM (historico anterior aos ticks) para descartar perdedores claros antes do teste em ticks"><input type="checkbox" id="pre" checked> <span id="preLbl">Pré-triagem em velas M1 da HFM</span></label>
+  <label><input type="checkbox" id="quick" checked> Modo rápido (não registra o cofre; só para testar o funcionamento)</label>
+  <label><input type="checkbox" id="sus"> permitir dias incompletos</label>
+  <span style="flex:1"></span><button id="btnStart" class="go">▶ Testar período</button><button id="btnStop" class="stop" disabled>■ Parar</button></div>
+ <div id="jobLine" class="mut"></div></div>
+<div class="c12" id="idleMsg" style="display:none"><div class="banner">Nenhum teste em andamento. Escolha o período acima e clique em “Testar período”.</div></div>
+<div style="display:contents" id="run">
+<div class="c12" id="banners"></div>
+<div class="card c12"><h2>Progresso da fase</h2>
+ <div style="display:flex;justify-content:space-between;margin-bottom:6px"><span id="ptxt"></span><span class="mut" id="eta"></span></div>
+ <div class="bar"><i id="pbar"></i></div></div>
+<div class="card c12"><h2>Funil de seleção</h2><div class="funnel" id="funnel"></div></div>
+<div class="card c4"><h2>Velocidade (robôs/s)</h2><div class="kpis"><div class="kpi"><small>agora</small><b id="rate">0</b></div><div class="kpi"><small>tempo decorrido</small><b id="el">0s</b></div></div><canvas id="spark" style="margin-top:10px"></canvas></div>
+<div class="card c4"><h2>Famílias de hipóteses</h2><div id="fams"></div></div>
+<div class="card c4"><h2>Recursos / dados</h2><div id="info" class="mut"></div></div>
+<div class="card c12" id="aiCard" style="display:none"><h2>Duas IAs trabalhando (propõem e revisam; quem aprova são as regras estatísticas)</h2><div class="kpis" id="aiKp"></div><div id="aiIdeas" class="mut" style="margin-top:8px;font-size:12.5px"></div></div>
+<div class="card c7"><h2>Robôs sendo gerados e testados agora</h2><div class="feed" id="recent"></div></div>
+<div class="card c5"><h2>Linha do tempo</h2><div class="feed" id="feed"></div></div>
+<div class="card c12"><h2>Melhores da triagem in-sample <span class="mut" style="text-transform:none">(triagem não é aprovação)</span></h2><div style="overflow:auto"><table id="lb"></table></div></div>
+<div class="card c12"><h2>Validados em janelas futuras</h2><div style="overflow:auto"><table id="val"></table></div></div>
+<div class="card c12"><h2>Finalistas — resultado no COFRE (teste final) e faixa</h2><div style="overflow:auto"><table id="fin"></table></div></div>
+</div></main>
+<footer>Nenhum robô é aprovado por este painel nem pela IA: a faixa A/B/C vem de regras estatísticas sobre dados reais. Antes de operar, valide no Strategy Tester do MT5 com ticks reais da HFM.</footer>
+<script>
+const $=id=>document.getElementById(id);
+const SRC=new URLSearchParams(location.search).get('src')||'status.json';
+const fmt=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+'h ':'')+(m||h?m+'m ':'')+(s%60)+'s'};
+const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const cls=v=>v>0?'pos':v<0?'neg':'';
+function spark(h){const c=$('spark'),x=c.getContext('2d'),w=c.width=c.clientWidth*2,ht=c.height=140;x.clearRect(0,0,w,ht);if(h.length<2)return;
+ const mx=Math.max(...h,1);x.strokeStyle='#58a6ff';x.lineWidth=3;x.beginPath();h.forEach((v,i)=>{const px=i/(h.length-1)*w,py=ht-8-(v/mx)*(ht-16);i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();}
+let last=0;
+function render(s){
+ $('run').textContent='run: '+s.run_id; $('phase').textContent=s.phase+(s.gen_total?` · geração ${Math.min(s.gen+1,s.gen_total)}/${s.gen_total}`:'');
+ const age=Date.now()/1000-s.updated;const c=$('conn');
+ if(s.finished){c.className='pill done';c.textContent='concluído'}else if(age>20){c.className='pill off';c.textContent='sem atualização há '+fmt(age)}else{c.className='pill live';c.textContent='ao vivo'}
+ $('upd').textContent='atualizado '+new Date(s.updated*1000).toLocaleTimeString();
+ let b='';if(s.test_mode)b+='<div class="banner red">EXECUÇÃO DE TESTE com dados não reais: nada aqui tem validade.</div>';
+ (s.info.warnings||[]).forEach(w=>b+='<div class="banner">⚠ '+esc(w)+'</div>');$('banners').innerHTML=b;
+ const pct=s.total?Math.min(100,s.done/s.total*100):(s.finished?100:0);$('pbar').style.width=pct+'%';
+ $('ptxt').textContent=`${s.done.toLocaleString()} / ${s.total.toLocaleString()} (${pct.toFixed(0)}%) ${s.detail||''}`;
+ $('eta').textContent=s.rate>0&&s.total>s.done?'faltam ~'+fmt((s.total-s.done)/s.rate):'';
+ const k=s.counts;$('funnel').innerHTML=[['Testados (in-sample)',k.tested],['Passaram na triagem',k.passed_screen],['Sobreviveram às janelas futuras',k.survived_validation],['Finalistas no cofre',k.finalists],
+  ['<span class="chip tA">A</span>',k.A],['<span class="chip tB">B</span>',k.B],['<span class="chip tC">C</span>',k.C],['<span class="chip tREPROVADA">Reprovadas</span>',k.REPROVADA]].map(([a,v])=>`<div class="fs"><small>${a}</small><b>${(v||0).toLocaleString()}</b></div>`).join('');
+ const ai=s.ai||{};$('aiCard').style.display=Object.keys(ai).length?'block':'none';
+ $('aiKp').innerHTML=Object.entries(ai).map(([n,a])=>`<div class="kpi" style="grid-column:span 2"><small>${n==='claude'?'Claude (Sonnet)':'Gemini'} · ${esc(a.model)} ${a.active?'':'· <span style="color:var(--bad)">desativada por erros</span>'}</small><b>${a.accepted} aceitos</b><div class="mut" style="font-size:12px">${a.proposed} propostos · ${a.vetoed} vetados pela outra IA · ${a.invalid} inválidos · ${a.passed_screen} passaram na triagem<br>${a.calls} chamadas · ${(a.in||0).toLocaleString()} tokens entrada / ${(a.out||0).toLocaleString()} saída · ${a.errors} erros</div></div>`).join('');
+ $('aiIdeas').innerHTML=(s.ai_ideas||[]).length?'<b>Ideias que exigem código novo (não aplicadas):</b><br>'+s.ai_ideas.map(i=>`• (${i.by}) ${esc(i.text)}`).join('<br>'):'';
+ $('rate').textContent=s.rate; $('el').textContent=fmt((s.finished?s.updated:Date.now()/1000)-s.started); spark(s.rate_hist);
+ $('fams').innerHTML=Object.entries(s.families).map(([f,v])=>`<div class="fam"><span class="chip f-${f}">${f}</span><div class="bar"><i style="width:${v.tested?v.passed/v.tested*100:0}%;background:var(--ok)"></i></div><span class="mut">${v.passed}/${v.tested}</span></div>`).join('')||'<span class="mut">aguardando…</span>';
+ const i=s.info;$('info').innerHTML=[i.resources&&`Núcleos: <b>${i.resources.cores}</b> · workers: <b>${i.resources.workers}</b> (limite por ${i.resources.limited_by})`,i.resources&&`RAM livre: ${i.resources.ram_available_gb} GB · GPU: ${i.resources.gpu_present?'sim (não usada)':'não'}`,
+  i.source&&`Fonte: <b>${esc(i.source)}</b> (${esc(i.provenance||'')})`,i.slices&&Object.entries(i.slices).map(([n,v])=>`${n}: ${v}`).join('<br>')].filter(Boolean).join('<br>');
+ $('recent').innerHTML=s.recent.map(r=>`<div class="row"><span class="chip f-${r.family}">${r.family}</span> <span class="chip">${r.tf}</span> <b class="${r.ok?'pos':'neg'}">${r.ok?'✓ passou':'✗ '+esc(r.why)}</b> <span class="mut">· ${r.n} ops · PF ${r.pf} · US$ ${r.net} · DD ${r.dd}%${r.origin?' · '+r.origin:''}</span><div class="d">${esc(r.desc)}</div></div>`).join('')||'<span class="mut">aguardando…</span>';
+ $('feed').innerHTML=s.feed.map(e=>`<div class="row"><span class="mut">${new Date(e.t*1000).toLocaleTimeString()}</span> <span class="chip">${esc(e.kind)}</span> ${esc(e.text)}</div>`).join('');
+ $('lb').innerHTML='<tr><th>#</th><th>Família</th><th>TF</th><th class="n">Nota</th><th class="n">Ops</th><th class="n">PF</th><th class="n">Líquido US$</th><th class="n">DD%</th><th>Hipótese / parâmetros</th></tr>'+
+  s.leaderboard.map((r,j)=>`<tr><td>${j+1}</td><td><span class="chip f-${r.family}">${r.family}</span></td><td>${r.tf}</td><td class="n">${r.fitness}</td><td class="n">${r.n}</td><td class="n">${r.pf}</td><td class="n ${cls(r.net)}">${r.net}</td><td class="n">${r.dd}</td><td class="mut">${esc(r.desc)}</td></tr>`).join('');
+ $('val').innerHTML='<tr><th>Família</th><th>TF</th><th class="n">t-stat (janelas futuras)</th><th class="n">Ops</th><th class="n">Janelas +</th><th class="n">Líquido US$</th></tr>'+
+  s.validated.map(r=>`<tr><td><span class="chip f-${r.family}">${r.family}</span> <span class="mut">${r.hash}</span></td><td>${r.tf}</td><td class="n">${r.t}</td><td class="n">${r.n}</td><td class="n">${r.pos}</td><td class="n ${cls(r.net)}">${r.net}</td></tr>`).join('');
+ $('fin').innerHTML='<tr><th>Faixa</th><th>Família</th><th class="n">Ops cofre</th><th class="n">PF</th><th class="n">Líquido US$</th><th class="n">t-stat</th><th class="n">DD95% (MC)</th><th class="n">Ruína</th><th class="n">US$/dia médio</th><th>Motivo</th></tr>'+
+  s.finalists.map(r=>`<tr><td><span class="chip t${r.tier}">${r.tier}</span></td><td><span class="chip f-${r.family}">${r.family}</span> <span class="mut">${r.hash}</span></td><td class="n">${r.n}</td><td class="n">${r.pf}</td><td class="n ${cls(r.net)}">${r.net}</td><td class="n">${r.t}</td><td class="n">${r.dd95??'-'}</td><td class="n">${r.ruin??'-'}</td><td class="n">${r.daily}</td><td class="mut">${esc(r.why)}</td></tr>`).join('');
+}
+async function poll(){try{const r=await fetch(SRC+(SRC.includes('?')?'&':'?')+'t='+Date.now(),{cache:'no-store'});const j=await r.json();const idle=!!j.idle;$('run').style.display=idle?'none':'contents';$('idleMsg').style.display=idle&&hasCtl?'block':'none';if(!idle)render(j)}catch(e){$('conn').className='pill off';$('conn').textContent='aguardando o motor…'}setTimeout(poll,1000)}
+
+// ===== controle: dados baixados + periodo de teste =====
+let hasCtl=false,INV=null,curSrc=null,busy=false,cpuInit=false;
+const api=(p,b)=>fetch(p,{method:b?'POST':'GET',headers:b?{'Content-Type':'application/json','X-XQ':'1'}:{},body:b?JSON.stringify(b):undefined}).then(r=>r.json());
+const D0=86400000,iso=ms=>new Date(ms).toISOString().slice(0,10),toMs=d=>Date.parse(d+'T00:00:00Z');
+const gb=b=>b>=1e9?(b/1e9).toFixed(2)+' GB':(b/1e6).toFixed(1)+' MB';
+const mt=n=>n>=1e9?(n/1e9).toFixed(2)+' bi':n>=1e6?(n/1e6).toFixed(1)+' mi':n>=1e3?(n/1e3).toFixed(0)+' mil':String(n);
+function srcInfo(){return (INV&&INV.sources||[]).find(x=>x.source===$('src').value)}
+function renderData(){const S=INV.sources;const R=INV.resources;if(R&&!cpuInit){cpuInit=true;$('cpu').max=R.max_cpu;$('cpu').value=Math.min(R.default,R.max_cpu);showCpu()}
+ $('dl').innerHTML=S.length?S.map(x=>{const mx=Math.max(...x.months.map(m=>m.ticks),1);
+  return `<div class="kpi" style="grid-column:span 2"><small>${esc(x.source)} · ${esc(x.provenance||'')} ${x.processed_ok?'· cache pronto':'· cache será montado ao testar'}</small><b>${mt(x.ticks)} ${x.kind==='bars'?'velas (preliminar)':'ticks'}</b>
+  <div class="mut" style="font-size:12px">${x.days} dias · ${iso(x.t_first)} → ${iso(x.t_last)} · ${gb(x.size_bytes+x.orig_bytes)} em disco${x.suspect_days.length?` · <span style="color:var(--warn)">${x.suspect_days.length} dia(s) incompletos</span>`:''}</div>
+  <div class="mini">${x.months.map(m=>`<i class="${m.suspect?'sus':''}" title="${m.ym}: ${m.days} dias, ${m.ticks.toLocaleString()} ticks"style="height:${Math.max(6,m.ticks/mx*100)}%"></i>`).join('')}</div></div>`}).join(''):'<span class="mut">Nenhum dado baixado ainda. Use “Baixar período” abaixo ou importe o CSV da HFM.</span>';
+ const sel=$('src'),old=sel.value;sel.innerHTML=S.map(x=>`<option value="${x.source}">${esc(x.source)}</option>`).join('');if(old&&S.find(x=>x.source===old))sel.value=old;
+ if(S.length&&curSrc!==sel.value){curSrc=sel.value;initRange()}}
+function initRange(){const x=srcInfo();if(!x)return;const a=iso(x.t_first),b=iso(x.t_last);
+ for(const id of['dFrom','dTo']){$(id).min=a;$(id).max=b}$('dFrom').value=a;$('dTo').value=b;
+ const n=Math.round((toMs(b)-toMs(a))/D0);for(const id of['rFrom','rTo']){$(id).max=n}$('rFrom').value=0;$('rTo').value=n;
+ const d=INV.defaults;$('isFrac').value=Math.round(d.in_sample_frac*100);$('folds').value=d.validation_folds;$('vault').value=Math.min(d.holdout_months,Math.max(1,Math.floor(n/30/3)));$('emb').value=d.embargo_days;sync()}
+function fromSliders(){const x=srcInfo();if(!x)return;const a=toMs(iso(x.t_first));let lo=+$('rFrom').value,hi=+$('rTo').value;if(lo>hi-1){if(document.activeElement===$('rFrom'))lo=hi-1;else hi=lo+1;$('rFrom').value=lo;$('rTo').value=hi}
+ $('dFrom').value=iso(a+lo*D0);$('dTo').value=iso(a+hi*D0);sync()}
+function fromDates(){const x=srcInfo();if(!x)return;const a=toMs(iso(x.t_first));$('rFrom').value=Math.round((toMs($('dFrom').value)-a)/D0);$('rTo').value=Math.round((toMs($('dTo').value)-a)/D0);sync()}
+let pv=null;function sync(){const x=srcInfo();if(!x)return;
+ $('vIs').textContent=$('isFrac').value+'%';$('vFolds').textContent=$('folds').value;$('vault').nextSibling;$('vVault').textContent=$('vault').value;$('vEmb').textContent=$('emb').value;
+ const a=toMs(iso(x.t_first)),n=Math.max(1,Math.round((toMs(iso(x.t_last))-a)/D0));$('tlSel').style.left=(+$('rFrom').value/n*100)+'%';$('tlSel').style.width=((+$('rTo').value-+$('rFrom').value)/n*100)+'%';
+ clearTimeout(pv);pv=setTimeout(preview,250)}
+async function preview(){try{const r=await api('/api/preview',params());if(r.error||r.ok===false){$('seg').innerHTML='<div class="sE" style="flex:1">período curto demais para essa divisão — reduza cofre/janelas</div>';return}
+ const t0=r[0].start,t1=r[r.length-1].end,W=t1-t0;let h='',pos=t0;
+ r.forEach(p=>{if(p.start>pos)h+=`<div class="sE" style="flex:${(p.start-pos)/W}" title="embargo"></div>`;const c=p.name==='IS'?'sIS':p.name==='VAULT'?'sV':'sF';
+  h+=`<div class="${c}" style="flex:${(p.end-p.start)/W}" title="${iso(p.start)} → ${iso(p.end)} (${p.days} dias)">${p.name} · ${p.days.toFixed(0)}d</div>`;pos=p.end});$('seg').innerHTML=h}catch(e){}}
+function params(){return{source:$('src').value,date_from:$('dFrom').value,date_to:$('dTo').value,is_frac:$('isFrac').value/100,folds:+$('folds').value,holdout_months:+$('vault').value,embargo_days:+$('emb').value,preset:$('preset').value,quick:$('quick').checked,workers:+$('cpu').value,use_ai:$('useAi').checked,prescreen:$('pre').checked,gemini_model:$('gmodel').value,allow_suspect:$('sus').checked}}
+async function loadAi(){try{const a=await api('/api/ai');const g=a.gemini;const sel=$('gmodel'),old=sel.value;
+ sel.innerHTML='<option value="auto">auto'+(g.auto?' → '+esc(g.auto):'')+'</option>'+(g.candidates||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');sel.value=old&&[...sel.options].some(o=>o.value===old)?old:'auto';
+ $('aiSt').innerHTML=`Claude: ${a.claude.key?'<b class="pos">chave ok</b> ('+esc(a.claude.model)+')':'<b class="neg">sem ANTHROPIC_API_KEY</b>'} · Gemini: ${g.key?(g.error?'<b class="neg">'+esc(g.error)+'</b>':'<b class="pos">chave ok</b>'):'<b class="neg">sem GEMINI_API_KEY</b>'}`}catch(e){}setTimeout(loadAi,300000)}
+async function loadInv(){try{const r=await api('/api/inventory');if(r.error)throw 0;INV=r;hasCtl=true;(function(){const m=(r.bars||{}).hfm_m1,l=$('preLbl');if(l)l.textContent=m?`Pré-triagem em velas M1 da HFM (${(m.n_bars/1e6).toFixed(2)} mi de velas importadas)`:'Pré-triagem em velas M1 da HFM (não importado: rode a célula 4C)'})();$('dataCard').style.display='block';$('ctlCard').style.display='block';renderData()}catch(e){hasCtl=false}setTimeout(loadInv,5000)}
+async function pollJob(){if(hasCtl){try{const j=await api('/api/job');busy=j.state==='running';const d=j.progress||{};
+ $('btnStart').disabled=busy||!INV||!INV.sources.length;$('btnDl').disabled=busy;$('btnStop').disabled=!busy;
+ $('dlProg').style.display=(j.kind==='download'&&(busy||j.state==='done'))?'block':'none';
+ if(j.kind==='download'){const pct=d.n?d.i/d.n*100:0;$('dlBar').style.width=pct+'%';$('dlTxt').textContent=(busy?'Baixando ':'Último download ')+(d.day||'')+` · dia ${d.i||0}/${d.n||0}`;$('dlTxt2').textContent=`${(d.ticks_total||0).toLocaleString()} ticks baixados · falhas de hora: ${d.hours_failed_total||0}`}
+ const col={running:'var(--acc)',done:'var(--ok)',error:'var(--bad)',stopped:'var(--warn)',idle:'var(--mut)'}[j.state]||'';
+ $('jobLine').innerHTML=j.state==='idle'?'':`<span style="color:${col}">● ${j.state}</span> ${esc(j.note||'')} ${j.error?'<b class="neg">'+esc(j.error)+'</b>':''}`}catch(e){}}setTimeout(pollJob,1000)}
+function showCpu(){const R=INV&&INV.resources;if(!R)return;const v=+$('cpu').value;$('vCpu').innerHTML=`${v} de ${R.cores}`+(v>R.max_ram?` <span style="color:var(--warn)">(RAM livre ${R.ram_available_gb} GB: risco de faltar memória)</span>`:` <span class="mut">(sugerido ${R.default}; RAM livre ${R.ram_available_gb} GB)</span>`)}
+$('cpu').addEventListener('input',showCpu);
+for(const id of['isFrac','folds','vault','emb'])$(id).addEventListener('input',sync);
+for(const id of['rFrom','rTo'])$(id).addEventListener('input',fromSliders);for(const id of['dFrom','dTo'])$(id).addEventListener('change',fromDates);
+$('src').addEventListener('change',()=>{curSrc=null;renderData()});
+$('btnStart').onclick=async()=>{const r=await api('/api/start',params());if(r.ok===false)$('jobLine').innerHTML='<b class="neg">'+esc(r.error)+'</b>'};
+$('btnStop').onclick=()=>api('/api/stop',{});
+$('btnDl').onclick=async()=>{const r=await api('/api/download',{start:$('dlFrom').value,end:$('dlTo').value});if(r.ok===false)$('jobLine').innerHTML='<b class="neg">'+esc(r.error)+'</b>'};
+{const t=new Date(),e=iso(Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate())),b=iso(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()-3,t.getUTCDate()));$('dlFrom').value=b;$('dlTo').value=e}
+loadInv();loadAi();pollJob();poll();
+</script></body></html>
