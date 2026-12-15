@@ -93,3 +93,26 @@ def test_notifier_never_leaks_token(monkeypatch):
     assert not ok and "SEGREDO" not in info
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN")
     assert notifier.send("oi")[0] is False
+
+
+def test_bar_mode_pipeline_is_preliminary_and_exports_nothing(tmp_path):
+    import numpy as np
+    import bar_store
+    from helpers import synthetic_ticks, base_from_ticks
+    cfg = copy.deepcopy(config_loader.load_all())
+    cfg["settings"]["periods"].update(holdout_months=1, validation_folds=3)
+    cfg["settings"]["monte_carlo"]["n_sims"] = 200
+    t, b, a = synthetic_ticks(days=300, step_s=5, seed=31)
+    base = base_from_ticks(t, b, a, 60)
+    base.meta = {"provenance": "real_broker_mt5_candles_M1", "mixed_sources": True}
+    os.makedirs(os.path.join(str(tmp_path), "07_MQL5", "APPROVED_EAS"))
+    ov = dict(population=60, generations=2, min_trades_screen=10, top_k_validation=10, top_k_vault=4)
+    out = orchestrator.run_pipeline(str(tmp_path), "b1", cfg, ds=base, source="master_m1", overrides=ov, quick=False,
+                                    log=lambda *x: None)
+    assert out["summary"]["tested_in_sample"] >= 60
+    assert os.listdir(os.path.join(str(tmp_path), "07_MQL5", "APPROVED_EAS")) == []          # velas nunca exportam EA
+    assert all(r["tier"] not in ("A", "B") for r in out["ranking"])
+    import json
+    man = json.load(open(os.path.join(out["run_dir"], "run_manifest.json")))
+    assert any("RESOLUCAO DE VELA" in w for w in man["warnings"]) and any("mistura" in w for w in man["warnings"])
+    assert os.path.isdir(os.path.join(out["run_dir"], "reports_PRELIM"))

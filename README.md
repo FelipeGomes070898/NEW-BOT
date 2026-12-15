@@ -54,3 +54,9 @@ Conferido nos dados reais: fuso do servidor (abertura semanal domingo 22:00/23:0
 - **Nunca aprova:** velas não veem a ordem real dos ticks (o sistema antigo superestimou o lucro ~5x). Aprovação = ticks + cofre + regras estatísticas.
 - **Estabilidade:** o relatório de cada finalista inclui % de blocos de 30 dias positivos, pior bloco, Sharpe diário e 5 janelas cronológicas.
 - **Telegram (opcional):** `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID` nos Secrets do Colab; o token nunca vai para arquivo/log/GitHub.
+
+### Início rápido com os arquivos da HFM e atualização incremental
+- Célula 4C: lê `XAUUSD_M1.csv` e `ticks_1s.npz` (Drive `nubi_fabrica/` ou `/content`), **acrescenta** ao que já existe e guarda em `MyDrive/xau_quant_data/` (volta sozinho na próxima sessão).
+- Fonte **`master_m1`** no painel: o funil inteiro roda em velas M1 (4+ anos) em segundos. Resultado **preliminar**: regra pessimista, faixa máxima C, nenhum EA exportado, relatórios em `reports_PRELIM`.
+- Célula 4D / botão **Baixar**: o que for baixado (Dukascopy) estende o histórico **só fora** do período coberto pela HFM, com a origem de cada vela registrada (`seg`); a HFM nunca é sobrescrita.
+- Para acrescentar candles novos da HFM, importe o CSV mais novo na 4C (é somado, sem duplicar).

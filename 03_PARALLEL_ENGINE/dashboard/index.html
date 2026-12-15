@@ -147,7 +147,7 @@ const mt=n=>n>=1e9?(n/1e9).toFixed(2)+' bi':n>=1e6?(n/1e6).toFixed(1)+' mi':n>=1
 function srcInfo(){return (INV&&INV.sources||[]).find(x=>x.source===$('src').value)}
 function renderData(){const S=INV.sources;const R=INV.resources;if(R&&!cpuInit){cpuInit=true;$('cpu').max=R.max_cpu;$('cpu').value=Math.min(R.default,R.max_cpu);showCpu()}
  $('dl').innerHTML=S.length?S.map(x=>{const mx=Math.max(...x.months.map(m=>m.ticks),1);
-  return `<div class="kpi" style="grid-column:span 2"><small>${esc(x.source)} · ${esc(x.provenance||'')} ${x.processed_ok?'· cache pronto':'· cache será montado ao testar'}</small><b>${mt(x.ticks)} ticks</b>
+  return `<div class="kpi" style="grid-column:span 2"><small>${esc(x.source)} · ${esc(x.provenance||'')} ${x.processed_ok?'· cache pronto':'· cache será montado ao testar'}</small><b>${mt(x.ticks)} ${x.kind==='bars'?'velas (preliminar)':'ticks'}</b>
   <div class="mut" style="font-size:12px">${x.days} dias · ${iso(x.t_first)} → ${iso(x.t_last)} · ${gb(x.size_bytes+x.orig_bytes)} em disco${x.suspect_days.length?` · <span style="color:var(--warn)">${x.suspect_days.length} dia(s) incompletos</span>`:''}</div>
   <div class="mini">${x.months.map(m=>`<i class="${m.suspect?'sus':''}" title="${m.ym}: ${m.days} dias, ${m.ticks.toLocaleString()} ticks"style="height:${Math.max(6,m.ticks/mx*100)}%"></i>`).join('')}</div></div>`}).join(''):'<span class="mut">Nenhum dado baixado ainda. Use “Baixar período” abaixo ou importe o CSV da HFM.</span>';
  const sel=$('src'),old=sel.value;sel.innerHTML=S.map(x=>`<option value="${x.source}">${esc(x.source)}</option>`).join('');if(old&&S.find(x=>x.source===old))sel.value=old;

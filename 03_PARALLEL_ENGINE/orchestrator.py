@@ -62,12 +62,16 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     sc.update(overrides or {})
     sym = settings["symbol"]
     if ds is None:
-        ds = tick_store.TickDataset.load(root, sym, source)
+        if source in bar_store.BAR_PROVENANCE:
+            ds = bar_store.BaseBars.load(root, sym, source, cfg["market"]["digits"])
+        else:
+            ds = tick_store.TickDataset.load(root, sym, source)
+    bar_mode = hasattr(ds, "bo")
     if period:
         ds = ds.slice_ms(int(period[0]), int(period[1]))
         if len(ds.t) == 0:
             raise ValueError("nenhum tick no periodo escolhido")
-    local = bool(test_mode or quick)
+    local = bool(test_mode or quick or bar_mode)      # velas = PRELIMINAR: cofre/relatorios ficam na execucao, nenhum EA exportado
     prov = str(ds.meta.get("provenance", "")).lower()
     if prov in tick_store.FORBIDDEN_PROVENANCE and not test_mode:
         raise tick_store.FakeDataError("dados simulados nao sao aceitos")
@@ -86,17 +90,17 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
                           pc["validation_folds"], pc["embargo_days"])
     fold_names = [k for k in per if k.startswith("F")]
     log(f"recursos: {res} | workers={nw}")
-    ctxs = {k: sim.SliceContext(ds.slice_ms(*per[k])) for k in ["IS"] + fold_names}
+    ctxs = {k: sim.make_context(ds.slice_ms(*per[k])) for k in ["IS"] + fold_names}
     for k, c in ctxs.items():
-        log(f"  {k}: {c.days} dias, {len(c.t):,} ticks")
-    pre = _prescreen_setup(root, sym, cfg, ds, per, log, prescreen_base, prescreen)
+        log(f"  {k}: {c.days} dias, {len(c.t):,} {'velas' if bar_mode else 'ticks'}")
+    pre = None if bar_mode else _prescreen_setup(root, sym, cfg, ds, per, log, prescreen_base, prescreen)
     all_ctx = dict(ctxs)
     if pre:
         all_ctx["PRE"] = pre[0]
     worker_pool.setup(all_ctx, costs)
     mon = monitor or live_monitor.LiveMonitor(os.path.join(run_dir, "live"), run_id, test_mode=test_mode)
-    mon.s["info"].update(resources=res, source=source or "teste", provenance=prov,
-                         slices={k: f"{c.days} dias, {len(c.t):,} ticks" for k, c in ctxs.items()})
+    mon.s["info"].update(resources=res, source=source or "teste", provenance=prov, resolution="velas" if bar_mode else "ticks",
+                         slices={k: f"{c.days} dias, {len(c.t):,} {'velas' if bar_mode else 'ticks'}" for k, c in ctxs.items()})
     mon.s["info"]["warnings"] = [w for w in cfg.get("warnings", [])] + ["swap/rollover NAO modelado"]
     mon.flush(True)
     if ai_duo:
@@ -107,6 +111,12 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     warnings.append("swap/rollover NAO modelado; compare com o Strategy Tester do MT5 antes de operar")
     if test_mode:
         warnings.append("EXECUCAO DE TESTE com dados nao reais: resultados sem validade")
+    if bar_mode:
+        warnings.append("RESOLUCAO DE VELA (M1/1s): resultado PRELIMINAR com regra pessimista (SL antes do TP na mesma vela); "
+                        "nao ve a ordem real dos ticks e o sistema antigo superestimou o lucro ~5x em velas. Nenhum EA e exportado: "
+                        "confirme os finalistas nos ticks (HFM/Dukascopy) antes de qualquer decisao")
+        if ds.meta.get("mixed_sources"):
+            warnings.append("historico mistura HFM e extensao Dukascopy (brokers diferentes em periodos diferentes): confira o spread")
     if quick:
         warnings.append("MODO RAPIDO: o cofre NAO e registrado globalmente; use so para testar o funcionamento, nao para aprovar robos")
     ts.write_manifest(run_dir, {"run_id": run_id, "source": source, "provenance": prov, "periods": per,
@@ -227,8 +237,8 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
 
     # ---------- Fase 4: COFRE (uma vez por estrategia) ----------
     mon.phase("COFRE: teste final de uso unico + Monte Carlo", total=len(finalists))
-    vctx = sim.SliceContext(ds.slice_ms(*per["VAULT"]))
-    log(f"  VAULT: {vctx.days} dias, {len(vctx.t):,} ticks")
+    vctx = sim.make_context(ds.slice_ms(*per["VAULT"]))
+    log(f"  VAULT: {vctx.days} dias, {len(vctx.t):,} {'velas' if bar_mode else 'ticks'}")
     results, skipped_contam = [], []
     for c in finalists:
         mon.check_stop()
@@ -254,13 +264,15 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         mon.tick()
 
     # ---------- Fase 5: ranking por regras + relatorios ----------
-    perf = os.path.join(run_dir, "reports_TEST" if test_mode else "reports_QUICK") if local else os.path.join(root, "08_REPORTS", "performance")
-    rej = os.path.join(run_dir, "reports_TEST_rejected" if test_mode else "reports_QUICK_rejected") if local else os.path.join(root, "08_REPORTS", "rejected_strategies")
+    perf = os.path.join(run_dir, "reports_TEST" if test_mode else ("reports_PRELIM" if bar_mode and not quick else "reports_QUICK")) if local else os.path.join(root, "08_REPORTS", "performance")
+    rej = os.path.join(run_dir, "reports_TEST_rejected" if test_mode else ("reports_PRELIM_rejected" if bar_mode and not quick else "reports_QUICK_rejected")) if local else os.path.join(root, "08_REPORTS", "rejected_strategies")
     os.makedirs(perf, exist_ok=True)
     os.makedirs(rej, exist_ok=True)
     rows = []
     for c in results:
         tier, why = ranking.classify(c, risk, max(vault.n_trials, 1))
+        if bar_mode and tier in ("A", "B"):
+            tier, why = "C", list(why) + ["limitada a faixa C: resolucao de vela e preliminar (confirme em ticks)"]
         g = ss.Genome.from_dict(c["genome"])
         rec = {"hash": c["h"], "tier": tier, "reasons": why, "describe": g.describe(), "genome": c["genome"],
                "diagnosis": sa.diagnose(c["vault"]), "is": _slim(c["is"]), "folds": [_slim(f) for f in c["folds"]],

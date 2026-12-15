@@ -229,3 +229,61 @@ def test_import_rejects_inconsistent_ohlc(tmp_path):
                   "tickvol": [1], "spread": [30]}).to_csv(csv_, index=False)
     with pytest.raises(ValueError):
         bar_store.import_hfm_m1(str(tmp_path), "XAUUSD", csv_, cfg["market"], log=lambda *a: None)
+
+
+def test_m1_import_appends_instead_of_overwriting(tmp_path):
+    import bar_store
+    import config_loader
+    cfg = config_loader.load_all()
+    root = str(tmp_path)
+    t = pd.date_range("2024-01-02 01:00", periods=600, freq="min")
+    def mk(idx, path):
+        p = 2000 + np.arange(len(idx)) * 0.01
+        pd.DataFrame({"datetime": idx.strftime("%Y.%m.%d %H:%M"), "open": p, "high": p + .2, "low": p - .2, "close": p + .1,
+                      "tickvol": 5, "spread": 30}).to_csv(path, index=False)
+    a, b = str(tmp_path / "a.csv"), str(tmp_path / "b.csv")
+    mk(t[:400], a)
+    mk(t[300:], b)                     # 100 minutos repetidos + 200 novos
+    bar_store.import_hfm_m1(root, "XAUUSD", a, cfg["market"], log=lambda *x: None)
+    m = bar_store.import_hfm_m1(root, "XAUUSD", b, cfg["market"], log=lambda *x: None)
+    assert m["n_bars"] == 600
+    bb = bar_store.BaseBars.load(root, "XAUUSD", "hfm_m1", 2)
+    assert (np.diff(bb.t) == 60_000).all()
+
+
+def test_m1_import_requires_spread_column(tmp_path):
+    import bar_store
+    import config_loader
+    csv_ = str(tmp_path / "x.csv")
+    pd.DataFrame({"datetime": ["2024.01.02 01:00"], "open": [1.0], "high": [1.0], "low": [1.0], "close": [1.0]}).to_csv(csv_, index=False)
+    with pytest.raises(ValueError, match="spread"):
+        bar_store.import_hfm_m1(str(tmp_path), "XAUUSD", csv_, config_loader.load_all()["market"], log=lambda *x: None)
+
+
+def test_master_extends_only_outside_hfm_period(tmp_path):
+    import bar_store
+    import config_loader
+    cfg = config_loader.load_all()
+    root = str(tmp_path)
+    # M1 da HFM: 10 a 12/jan/2024 (hora UTC ~ servidor-2h)
+    t = pd.date_range("2024-01-10 01:00", "2024-01-12 20:00", freq="min")
+    p = 2000 + np.cumsum(np.random.default_rng(2).normal(0, .2, len(t)))
+    csv_ = str(tmp_path / "m1.csv")
+    pd.DataFrame({"datetime": t.strftime("%Y.%m.%d %H:%M"), "open": p, "high": p + .3, "low": p - .3, "close": p + .1,
+                  "tickvol": 5, "spread": 30}).to_csv(csv_, index=False)
+    bar_store.import_hfm_m1(root, "XAUUSD", csv_, cfg["market"], log=lambda *x: None)
+    # ticks Dukascopy: 8 a 15/jan (cobre antes, durante e depois)
+    tt, bid, ask = synthetic_ticks(days=8, step_s=20, seed=4, start="2024-01-08")
+    df = pd.DataFrame({"t_ms": tt, "bid": bid / 100.0, "ask": ask / 100.0})
+    day = pd.to_datetime(df.t_ms, unit="ms").dt.normalize()
+    for d, g in df.groupby(day):
+        tick_store.write_day(root, "XAUUSD", "dukascopy", d, g, "dukascopy_bi5")
+    mm = bar_store.build_master(root, "XAUUSD", 2, log=lambda *x: None)
+    assert mm["segments"]["dukascopy_antes"] > 0 and mm["segments"]["dukascopy_depois"] > 0 and mm["mixed_sources"]
+    z = np.load(tmp_path / "01_DATA" / "RAW_CANDLES" / "XAUUSD" / "master_m1" / "bars.npz")
+    hfm_t = z["t"][z["seg"] == 0]
+    duk_t = z["t"][z["seg"] == 1]
+    assert ((duk_t < hfm_t[0]) | (duk_t > hfm_t[-1])).all()        # a HFM nunca e sobrescrita
+    assert (np.diff(z["t"]) > 0).all()
+    ent = bar_store.inventory_entries(root, "XAUUSD")
+    assert {e["source"] for e in ent} == {"hfm_m1", "master_m1"} and all(e["kind"] == "bars" for e in ent)

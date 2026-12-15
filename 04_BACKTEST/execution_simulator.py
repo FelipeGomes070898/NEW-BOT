@@ -59,3 +59,8 @@ def simulate(genome, ctx, costs, with_trades=False):
     if with_trades:
         m["_trades"] = tr
     return m
+
+
+def make_context(ds_slice):
+    """Fatia de ticks -> SliceContext (motor tick a tick); fatia de barras reais -> BarContext (motor de velas, preliminar)."""
+    return BarContext(ds_slice) if hasattr(ds_slice, "bo") else SliceContext(ds_slice)

@@ -50,7 +50,7 @@ class Controller:
 
     def inventory(self):
         if time.time() - self._inv[0] > 4 or self._inv[1] is None:
-            inv = data_inventory.inventory(self.root, self.symbol)
+            inv = sorted(bar_store.inventory_entries(self.root, self.symbol), key=lambda e: e["source"] != "master_m1") + data_inventory.inventory(self.root, self.symbol)
             if self.ds_loader and not inv:
                 ds = self.ds_loader("test")
                 inv = [{"source": "test", "provenance": "synthetic_test_only", "files": 0, "days": 0,
@@ -117,8 +117,16 @@ class Controller:
             failed = importers.dukascopy_download(self.root, self.symbol, start, end, progress=prog,
                                                   should_stop=lambda: self._stop_dl, log=lambda *a: None)
             self._inv = (0.0, None)
+            note_extra = ""
+            try:   # acrescenta o que foi baixado ao historico M1 unico (so fora do periodo que a HFM ja cobre)
+                if "hfm_m1" in bar_store.available(self.root, self.symbol):
+                    mm = bar_store.build_master(self.root, self.symbol, int(self.cfg["market"]["digits"]), log=lambda *a: None)
+                    note_extra = f" | historico M1 unico: {mm['n_bars']:,} velas"
+                    self._inv = (0.0, None)
+            except Exception as e:  # noqa
+                note_extra = f" | M1 unico nao atualizado: {e!r}"[:160]
             self.job.update(state="stopped" if self._stop_dl else "done", failed=len(failed),
-                            note="download interrompido" if self._stop_dl else "download concluido")
+                            note=("download interrompido" if self._stop_dl else "download concluido") + note_extra)
         except Exception as e:
             self.job.update(state="error", error=f"{e!r}", trace=traceback.format_exc()[-1500:])
 
@@ -139,6 +147,9 @@ class Controller:
         try:
             if self.ds_loader:
                 ds = self.ds_loader(src)
+            elif src in bar_store.BAR_PROVENANCE:
+                ds = bar_store.BaseBars.load(self.root, self.symbol, src, int(self.cfg["market"]["digits"]))
+                mon.event("dados", f"{src}: {len(ds):,} velas reais (resultado PRELIMINAR; nao aprova robos)")
             else:
                 inv = {s["source"]: s for s in data_inventory.inventory(self.root, self.symbol)}
                 if src not in inv:
