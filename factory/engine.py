@@ -677,7 +677,7 @@ def eval_task(spec, seed): return evaluate(spec, random.Random(seed))
 
 class Factory:
     def __init__(self, workers=10, procs=0):
-        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
+        self.procs = procs; self.total = os.cpu_count() or 1; self.cores = max(1, min(procs or 1, self.total)); self.cv = threading.Condition(); self.busy = 0; self.org = {}; self.ai = {}; self.seen = set(); self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0); self.hall = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
@@ -725,11 +725,35 @@ class Factory:
     def log(self, slot, kind, text):
         with self.lock: self.eid += 1; self.events.append(dict(id=self.eid, t=time.strftime("%H:%M:%S"), slot=slot, kind=kind, text=text)); self.events = self.events[-400:]
 
-    def inject(self, specs):
+    def set_cores(self, n):
+        """muda em tempo real quantos nucleos a fabrica usa (1 .. total da maquina)"""
+        with self.cv: self.cores = max(1, min(int(n), self.total)); self.cv.notify_all()
+        try:
+            if hasattr(os, "sched_setaffinity") and self.pool is not None:
+                cpus = set(sorted(os.sched_getaffinity(0))[:self.cores])
+                for pid in list(getattr(self.pool, "_processes", {}) or {}): os.sched_setaffinity(pid, cpus)
+        except Exception: pass
+        self.log(-1, "veredito", f"núcleos em uso: {self.cores} de {self.total}")
+
+    def run_eval(self, spec, seed, rng):
+        if not self.pool: return evaluate(spec, rng)
+        with self.cv:
+            while self.busy >= self.cores and not self.stop: self.cv.wait(0.5)
+            self.busy += 1
+        try: return self.pool.submit(eval_task, spec, seed).result()
+        finally:
+            with self.cv: self.busy -= 1; self.cv.notify_all()
+
+    def inject(self, specs, origem="LLM"):
+        n = 0
         for s in specs:
             try:
-                if s["fam"] in FAMS: self.queue.append(dict(fam=s["fam"], p=s.get("p", {}), filters=[f for f in s.get("filters", []) if f in data().F], tp=float(s.get("tp", 1.5)), sl=float(s.get("sl", 1.0)), **({"grid": s["grid"]} if "grid" in s else {})))
+                key = json.dumps(s, sort_keys=True, default=str)
+                if key in self.seen: continue
+                self.seen.add(key)
+                if s["fam"] in FAMS: n += 1; self.queue.append((dict(fam=s["fam"], p=s.get("p", {}), filters=[f for f in s.get("filters", []) if f in data().F], tp=float(s.get("tp", 1.5)), sl=float(s.get("sl", 1.0)), **({"grid": s["grid"]} if "grid" in s else {})), origem))
             except Exception: pass
+        return n
 
     def wait(self, sec):
         end = time.time() + sec
@@ -742,12 +766,12 @@ class Factory:
                 self.paused = True; self.log(-1, "veredito", f"META ATINGIDA: {self.counts['meta']} robô(s) bateram US${CFG['min_daily']}/dia. Fábrica parada.")
             while self.paused and not self.stop: time.sleep(0.2)
             with self.lock: self.rid += 1; rid = self.rid
-            if self.queue: spec = self.queue.pop(0); origem = "LLM"
+            if self.queue: spec, origem = self.queue.pop(0)
             elif self.elite and rng.random() < self.evolve: spec = mutate(rng.choice(self.elite)[1], rng); origem = "evolução"
             elif self.counts["gerados"] > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
             else: spec = rand_spec(rng); origem = "aleatório"
             if True:
-                try: stages, final, verdict = self.pool.submit(eval_task, spec, rng.randrange(1 << 30)).result() if self.pool else evaluate(spec, rng)
+                try: stages, final, verdict = self.run_eval(spec, rng.randrange(1 << 30), rng)
                 except Exception as e: self.log(slot, "erro", f"{e!r}"); continue
             t0s = stages[0][3]; self.learn_update(spec, t0s)
             tks = [x for x in stages if x[0] == "TICKS REAIS"]
@@ -769,6 +793,7 @@ class Factory:
                     if nm == "APRIMORAR" and ok: self.counts["aprimorados"] += 1
                 self.log(slot, "ok" if ok else "falha", f"#{rid} {nm}: {txt}"); self.wait(pace * 0.2)
             S.update(state="done", verdict=verdict, spec=final, name=spec_name(final))
+            with self.lock: o = self.org.setdefault(origem, [0, 0]); o[0] += 1; o[1] += 1 if (verdict.startswith("APROVADO") or "vale usar" in verdict) else 0
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
                 rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
@@ -799,11 +824,11 @@ class Factory:
         data()
         if self.procs > 0:
             from concurrent.futures import ProcessPoolExecutor
-            self.pool = ProcessPoolExecutor(max_workers=self.procs, initializer=_init_proc)
+            self.pool = ProcessPoolExecutor(max_workers=max(self.total, self.procs), initializer=_init_proc)
         for i in range(self.workers): t = threading.Thread(target=self.worker, args=(i,), daemon=True); t.start(); self.threads.append(t)
 
     def snapshot(self, since=0):
         lv = self.learn_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), cores=self.cores, total_cores=self.total, org={k: list(v) for k, v in self.org.items()}, ai=json.loads(json.dumps(self.ai, default=str)), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))

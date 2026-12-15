@@ -9,15 +9,11 @@ def _arg(name, default):
         if a == name and i + 1 < len(sys.argv): return sys.argv[i + 1]
         if a.startswith(name + "="): return a.split("=", 1)[1]
     return default
-CORES = max(1, min(int(_arg("--cores", os.environ.get("FAB_CORES", "2"))), os.cpu_count() or 1))      # quantidade de nucleos que o sistema pode usar
+TOTAL = os.cpu_count() or 1
+_c = str(_arg("--cores", os.environ.get("FAB_CORES", "auto"))).lower()
+CORES = max(1, min(TOTAL - 1 if (_c == "auto" or not _c.isdigit()) and TOTAL > 1 else (int(_c) if _c.isdigit() else 1), TOTAL))   # padrao "auto": total - 1 (8 -> 7); muda depois pelo painel
 HOST = _arg("--host", os.environ.get("FAB_HOST", "127.0.0.1"))
-try:
-    if hasattr(os, "sched_setaffinity"): os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[:CORES])); print("afinidade ok:", CORES, "nucleos")      # Linux/Colab
-    else:
-        import ctypes; k32 = ctypes.windll.kernel32; k32.GetCurrentProcess.restype = ctypes.c_void_p; k32.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-        print('afinidade', 'ok' if k32.SetProcessAffinityMask(k32.GetCurrentProcess(), (1 << CORES) - 1) else 'FALHOU', CORES, "nucleos")   # processos filhos herdam
-except Exception as e: print("afinidade nao aplicada:", e)
-F = engine.Factory(10, procs=CORES)
+F = engine.Factory(max(10, TOTAL), procs=CORES)
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -34,6 +30,9 @@ class H(BaseHTTPRequestHandler):
             if "min_daily" in q: engine.CFG["min_daily"] = float(q["min_daily"][0])
             if "start" in q: engine.CFG["start"] = float(q["start"][0])
             if "target" in q: F.target_meta = int(q["target"][0])
+            if "cores" in q: F.set_cores(int(float(q["cores"][0])))
+            if "ai_claude" in q or "ai_gemini" in q:
+                import llm_ideas; llm_ideas.toggle(F, "claude" if "ai_claude" in q else "gemini", (q.get("ai_claude") or q.get("ai_gemini"))[0] == "1")
             if "evolve" in q: F.evolve = float(q["evolve"][0])
             return self.send(200, "{}")
         self.send(404, "{}")

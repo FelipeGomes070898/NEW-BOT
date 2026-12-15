@@ -32,3 +32,10 @@ AVISOS HONESTOS
   - A simulacao usa velas de 1 min; no MT5 real com ticks ela superestimou o lucro em ~5x. Por isso o sistema aplica
     desconto (lucro x0,25, queda x2,5), exige PF>=1,3, Sharpe>=1, meses/janelas positivos e lucro nos ticks reais.
   - Nenhum resultado e garantia de lucro. Valide todo robo no Strategy Tester do MT5 (ticks reais) e em demo.
+
+NUCLEOS E IAS
+  Nucleos: o padrao e "auto" = total da maquina - 1 (8 -> 7). Troque a qualquer momento pelo seletor "núcleos" no painel, ou com --cores N / --cores auto.
+  Duas IAs (opcional; so propoem ideias, quem aprova e o funil estatistico com dados reais):
+    Claude Sonnet -> explora hipoteses novas.   Gemini (melhor modelo disponivel na sua chave, escolhido automaticamente) -> refina os melhores robos.
+    Ative definindo ANTHROPIC_API_KEY e/ou GEMINI_API_KEY (no Colab: Secrets). Nunca cole chaves em chats ou arquivos do repositorio.
+    O painel mostra, por IA, quantas ideias enviou, quantas foram testadas e quantas passaram.
