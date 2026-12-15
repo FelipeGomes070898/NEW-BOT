@@ -70,6 +70,16 @@ def write_day(root, symbol, source, day, df, provenance, extra=None):
     return path
 
 
+def set_day_status(root, symbol, source, day, status):
+    """Registra no manifesto a completude de cada dia (horas ok/vazias/falhas, suspeito)."""
+    man = read_manifest(root, symbol, source) or {"symbol": symbol, "source": source, "provenance": "real_dukascopy",
+                                                 "files": {}}
+    man.setdefault("day_status", {})[f"{pd.Timestamp(day):%Y-%m-%d}"] = status
+    os.makedirs(source_dir(root, symbol, source), exist_ok=True)
+    with open(_manifest_path(root, symbol, source), "w") as f:
+        json.dump(man, f, indent=1)
+
+
 def verify_integrity(root, symbol, source):
     """Reconfere checksums de todos os arquivos. Retorna lista de arquivos corrompidos/ausentes."""
     man = read_manifest(root, symbol, source)

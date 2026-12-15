@@ -83,3 +83,13 @@ def test_periods_chronological_and_vault_single_use(tmp_path):
     v.consume(["abc"])
     with pytest.raises(RuntimeError):
         wf.Vault(str(tmp_path / "v.json")).consume(["abc"])
+
+
+def test_day_status_and_suspect_flag(tmp_path):
+    root = str(tmp_path)
+    df = pd.DataFrame({"t_ms": [1, 2], "bid": [1.0, 1.1], "ask": [1.1, 1.2]})
+    tick_store.write_day(root, "XAUUSD", "u", "2024-01-02", df, "real_dukascopy")
+    tick_store.set_day_status(root, "XAUUSD", "u", "2024-01-02", {"hours_ok": 3, "suspect": True})
+    import data_pipeline
+    s = data_pipeline.validate_source(root, "XAUUSD", "u", log=lambda *a: None)
+    assert s["suspect_days"] == ["2024-01-02"]

@@ -31,25 +31,42 @@ def decode_bi5(raw, hour_start_ms, price_divisor):
                          "ask": arr["ask"].astype(np.float64) / price_divisor})
 
 
-def _fetch_hour(sym, ts, retries=3):
+def _fetch_hour(sym, ts, retries=5):
+    """Retorna (ts, bytes|None, status). status: 'ok' | '404' | erro. Reintenta com espera crescente
+    (429/5xx/rede). 404 = hora sem dados no servidor (normal no fim de semana e na pausa diaria)."""
+    import time
     url = DUKA_URL.format(sym=sym, y=ts.year, m=ts.month - 1, d=ts.day, h=ts.hour)  # mes 0-based
+    err = ""
     for k in range(retries):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}),
                                         timeout=30) as r:
-                return ts, r.read(), None
+                return ts, r.read(), "ok"
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return ts, b"", "404"
-            err = str(e)
+            err = f"HTTP {e.code}"
         except Exception as e:  # noqa
-            err = str(e)
+            err = repr(e)[:80]
+        time.sleep(1.5 * (k + 1))
     return ts, None, err
 
 
-def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=8, log=print):
-    """Baixa [start, end) por dia (UTC). Guarda .bi5 original em RAW_TICKS/_original e grava Parquet.
-    Falhas de rede ficam registradas (day_failed) e podem ser repetidas; nao ha preenchimento."""
+def diagnose_dukascopy(symbol="XAUUSD", day="2025-08-05", hour=12, price_divisor=1000):
+    """Teste rapido de 1 hora: status HTTP, bytes, ticks e preco mediano (confere o divisor)."""
+    ts = pd.Timestamp(f"{day} {hour:02d}:00", tz="UTC")
+    _, raw, st = _fetch_hour(symbol, ts, retries=2)
+    out = {"hora": str(ts), "status": st, "bytes": None if raw is None else len(raw)}
+    if raw:
+        df = decode_bi5(raw, int(ts.timestamp() * 1000), price_divisor)
+        out.update(ticks=len(df), bid_mediano=float(df.bid.median()), spread_mediano=float((df.ask - df.bid).median()))
+    return out
+
+
+def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=4, log=print):
+    """Baixa [start, end) por dia (UTC). Guarda o .bi5 original (e reaproveita se ja existe: retomada).
+    Registra por dia: horas ok / vazias(404) / falhas. Dia de semana com poucas horas e marcado SUSPEITO.
+    Nada e preenchido ou estimado. Repita a celula para completar horas que falharam."""
     orig = os.path.join(root, "01_DATA", "RAW_TICKS", "_original", "dukascopy", symbol)
     days = pd.date_range(start, end, freq="D", tz="UTC", inclusive="left")
     failed = []
@@ -57,24 +74,42 @@ def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=8, 
         if day.dayofweek == 5:  # sabado: mercado fechado
             continue
         hours = [day + pd.Timedelta(hours=h) for h in range(24)]
-        parts = []
+        parts, ok_h, empty_h, fail_h = [], 0, 0, 0
+
+        def get(ts):
+            p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}", f"{ts:%H}h_ticks.bi5")
+            if os.path.exists(p):                      # ja baixado antes
+                with open(p, "rb") as f:
+                    return ts, f.read(), "ok"
+            return _fetch_hour(symbol, ts)
+
         with cf.ThreadPoolExecutor(workers) as ex:
-            for ts, raw, err in ex.map(lambda t: _fetch_hour(symbol, t), hours):
+            for ts, raw, st in ex.map(get, hours):
                 if raw is None:
-                    failed.append((str(ts), err))
+                    fail_h += 1
+                    failed.append((str(ts), st))
                     continue
-                if raw:
-                    p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}")
-                    os.makedirs(p, exist_ok=True)
-                    with open(os.path.join(p, f"{ts:%H}h_ticks.bi5"), "wb") as f:
+                if not raw:
+                    empty_h += 1
+                    continue
+                p = os.path.join(orig, f"{ts:%Y}", f"{ts:%m}", f"{ts:%d}")
+                os.makedirs(p, exist_ok=True)
+                fp = os.path.join(p, f"{ts:%H}h_ticks.bi5")
+                if not os.path.exists(fp):
+                    with open(fp, "wb") as f:
                         f.write(raw)
-                    parts.append(decode_bi5(raw, int(ts.timestamp() * 1000), price_divisor))
+                ok_h += 1
+                parts.append(decode_bi5(raw, int(ts.timestamp() * 1000), price_divisor))
+        n = sum(len(p) for p in parts)
+        suspect = day.dayofweek < 5 and (fail_h > 0 or ok_h < 18)
         if parts:
             df = pd.concat(parts, ignore_index=True)
             sane_price(df, symbol)
-            tick_store.write_day(root, symbol, "dukascopy", day, df, "real_dukascopy",
-                                 {"price_divisor": price_divisor})
-        log(f"{day:%Y-%m-%d} ok ({sum(len(p) for p in parts)} ticks)")
+            tick_store.write_day(root, symbol, "dukascopy", day, df, "real_dukascopy", {"price_divisor": price_divisor})
+        tick_store.set_day_status(root, symbol, "dukascopy", day, {"hours_ok": ok_h, "hours_empty": empty_h,
+                                                                  "hours_failed": fail_h, "suspect": bool(suspect)})
+        log(f"{day:%Y-%m-%d} {day:%a} ticks={n:,} horas ok={ok_h} vazias={empty_h} falhas={fail_h}"
+            + ("  <-- SUSPEITO (incompleto: rode a celula de novo)" if suspect else ""))
     return failed
 
 

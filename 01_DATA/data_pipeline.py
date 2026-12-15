@@ -27,7 +27,8 @@ def validate_source(root, symbol, source, log=print):
     summary = {"source": source, "provenance": man["provenance"], "files": len(man["files"]),
                "corrupted_files": bad, "files_with_errors": errs,
                "files_with_warnings": [k for k, v in per_day.items() if v["warnings"]],
-               "n_missing_weekdays": cov["n_missing"], "n_thin_weekdays": cov["n_thin"]}
+               "n_missing_weekdays": cov["n_missing"], "n_thin_weekdays": cov["n_thin"],
+               "suspect_days": sorted(d for d, v in man.get("day_status", {}).items() if v.get("suspect"))}
     out = os.path.join(root, "01_DATA", "DATA_VALIDATION")
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, f"validation_{source}.json"), "w") as f:
