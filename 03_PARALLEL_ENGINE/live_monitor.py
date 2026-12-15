@@ -13,6 +13,10 @@ def _short(gd):
     return f"{gd['family']} {gd['tf']} | {p} | SL {gd['sl_atr']}xATR, TP {gd['tp_rr']}R, {gd['max_hold']} barras"
 
 
+class StopRequested(Exception):
+    pass
+
+
 class LiveMonitor:
     def __init__(self, live_dir, run_id, flush_s=0.8, test_mode=False, info=None):
         os.makedirs(live_dir, exist_ok=True)
@@ -27,6 +31,7 @@ class LiveMonitor:
                   "families": {}, "leaderboard": [], "recent": [], "validated": [], "finalists": [],
                   "feed": [], "info": info or {}, "finished": False, "updated": self.t0}
         self._ph_t0, self._ph_n0, self._last_rate_t = self.t0, 0, self.t0
+        self._stop = False
         self.flush(True)
 
     # ---- fases e progresso ----
@@ -121,10 +126,21 @@ class LiveMonitor:
             self._events_f.flush()
         self.flush()
 
-    def finish(self, summary=None):
+    def request_stop(self):
+        self._stop = True
+        self.event("parar", "Parada solicitada: encerrando apos o item atual")
+
+    def should_stop(self):
+        return self._stop
+
+    def check_stop(self):
+        if self._stop:
+            raise StopRequested()
+
+    def finish(self, summary=None, phase="concluido", text="Execucao concluida"):
         with self.lock:
-            self.s.update(finished=True, phase="concluido", summary=summary)
-        self.event("fim", "Execucao concluida")
+            self.s.update(finished=True, phase=phase, summary=summary)
+        self.event("fim", text)
         self.flush(True)
 
     # ---- gravacao ----

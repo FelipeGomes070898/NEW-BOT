@@ -36,3 +36,10 @@ def plan_workers(par_cfg, res, per_worker_gb=0.6):
     by_ram = max(1, int(res["ram_available_gb"] * float(par_cfg.get("ram_fraction", 0.75)) / per_worker_gb))
     n = max(1, min(by_cpu, by_ram))
     return {"workers": n, "limited_by": "ram" if by_ram < by_cpu else "cpu", **res}
+
+
+def worker_limits(par_cfg, res, per_worker_gb=0.6):
+    """Para o painel: padrao (nucleos - reserva), maximo por CPU e maximo seguro por RAM."""
+    plan = plan_workers(par_cfg, res, per_worker_gb)
+    by_ram = max(1, int(res["ram_available_gb"] * float(par_cfg.get("ram_fraction", 0.75)) / per_worker_gb))
+    return {"default": plan["workers"], "max_cpu": res["cores"], "max_ram": by_ram, **res}

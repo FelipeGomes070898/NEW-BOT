@@ -63,14 +63,19 @@ def diagnose_dukascopy(symbol="XAUUSD", day="2025-08-05", hour=12, price_divisor
     return out
 
 
-def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=4, log=print):
+def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=4, log=print,
+                       progress=None, should_stop=None):
     """Baixa [start, end) por dia (UTC). Guarda o .bi5 original (e reaproveita se ja existe: retomada).
     Registra por dia: horas ok / vazias(404) / falhas. Dia de semana com poucas horas e marcado SUSPEITO.
     Nada e preenchido ou estimado. Repita a celula para completar horas que falharam."""
     orig = os.path.join(root, "01_DATA", "RAW_TICKS", "_original", "dukascopy", symbol)
     days = pd.date_range(start, end, freq="D", tz="UTC", inclusive="left")
     failed = []
+    tot_ticks, i_day = 0, 0
     for day in days:
+        i_day += 1
+        if should_stop and should_stop():
+            break
         if day.dayofweek == 5:  # sabado: mercado fechado
             continue
         hours = [day + pd.Timedelta(hours=h) for h in range(24)]
@@ -108,6 +113,10 @@ def dukascopy_download(root, symbol, start, end, price_divisor=1000, workers=4, 
             tick_store.write_day(root, symbol, "dukascopy", day, df, "real_dukascopy", {"price_divisor": price_divisor})
         tick_store.set_day_status(root, symbol, "dukascopy", day, {"hours_ok": ok_h, "hours_empty": empty_h,
                                                                   "hours_failed": fail_h, "suspect": bool(suspect)})
+        tot_ticks += n
+        if progress:
+            progress({"day": f"{day:%Y-%m-%d}", "i": i_day, "n": len(days), "ticks_total": tot_ticks,
+                      "hours_failed_total": len(failed), "suspect": bool(suspect), "day_ticks": n})
         log(f"{day:%Y-%m-%d} {day:%a} ticks={n:,} horas ok={ok_h} vazias={empty_h} falhas={fail_h}"
             + ("  <-- SUSPEITO (incompleto: rode a celula de novo)" if suspect else ""))
     return failed

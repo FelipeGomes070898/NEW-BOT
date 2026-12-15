@@ -7,8 +7,8 @@ data_source_priority: [hfm_mt5, dukascopy]   # primeira = fonte principal dos te
 timeframes_signal: [M5, M15, M30, H1]        # sinais so em candles formados por ticks reais
 
 parallel:
-  max_workers: auto        # auto = nucleos medidos na sessao - reserve_cores
-  reserve_cores: 0
+  max_workers: auto        # auto = nucleos medidos na sessao - reserve_cores (8 nucleos -> 7). No painel voce escolhe.
+  reserve_cores: 1
   ram_fraction: 0.75       # fracao maxima da RAM disponivel
   chunk_size: 32
   checkpoint_every: 200    # resultados entre commits no SQLite

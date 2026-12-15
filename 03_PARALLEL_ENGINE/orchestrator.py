@@ -31,20 +31,25 @@ def _log_default(*a):
 
 
 def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_log_default,
-                 test_mode=False, overrides=None, monitor=None):
+                 test_mode=False, overrides=None, monitor=None, period=None, quick=False):
     settings, market, risk = cfg["settings"], cfg["market"], cfg["risk"]
     sc = dict(settings["search"])
     sc.update(overrides or {})
     sym = settings["symbol"]
     if ds is None:
         ds = tick_store.TickDataset.load(root, sym, source)
+    if period:
+        ds = ds.slice_ms(int(period[0]), int(period[1]))
+        if len(ds.t) == 0:
+            raise ValueError("nenhum tick no periodo escolhido")
+    local = bool(test_mode or quick)
     prov = str(ds.meta.get("provenance", "")).lower()
     if prov in tick_store.FORBIDDEN_PROVENANCE and not test_mode:
         raise tick_store.FakeDataError("dados simulados nao sao aceitos")
     run_dir = os.path.join(root, "09_RUNS", run_id)
     os.makedirs(run_dir, exist_ok=True)
     store = ts.ResultStore(run_dir)
-    vault_path = os.path.join(run_dir if test_mode else os.path.join(root, "09_RUNS"),
+    vault_path = os.path.join(run_dir if local else os.path.join(root, "09_RUNS"),
                               f"vault_log_{sym}_{source or 'test'}.json")
     vault = wf.Vault(vault_path)
 
@@ -70,6 +75,8 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     warnings.append("swap/rollover NAO modelado; compare com o Strategy Tester do MT5 antes de operar")
     if test_mode:
         warnings.append("EXECUCAO DE TESTE com dados nao reais: resultados sem validade")
+    if quick:
+        warnings.append("MODO RAPIDO: o cofre NAO e registrado globalmente; use so para testar o funcionamento, nao para aprovar robos")
     ts.write_manifest(run_dir, {"run_id": run_id, "source": source, "provenance": prov, "periods": per,
                                 "resources": res, "search": sc, "costs": costs.__dict__, "warnings": warnings,
                                 "started": time.strftime("%Y-%m-%d %H:%M:%S")})
@@ -99,6 +106,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         t0 = time.time()
         for i, (h, _, m) in enumerate(worker_pool.run_parallel([(g.to_dict(), "IS", None, False) for g in pending],
                                                                nw, int(settings["parallel"]["chunk_size"]))):
+            mon.check_stop()
             store.put(h, "IS", gmap[h], m)
             mon.robot(gmap[h], m, scoring.fitness(m, min_tr))
             if (i + 1) % 500 == 0:
@@ -121,6 +129,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         pend = [(gd, fn, None, True) for h, gd, m, f in top if h not in done]
         gmap = {h: gd for h, gd, m, f in top}
         for h, _, m in worker_pool.run_parallel(pend, nw, 4):
+            mon.check_stop()
             store.put(h, fn, gmap[h], m)
             mon.tick()
         store.commit()
@@ -145,6 +154,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     kept = []
     mon.phase("Custos estressados e vizinhanca de parametros", total=len(cands[: int(sc["top_k_vault"]) * 3]))
     for c in cands[: int(sc["top_k_vault"]) * 3]:
+        mon.check_stop()
         mon.tick()
         g = ss.Genome.from_dict(c["genome"])
         c["stress"] = rb.cost_stress(g, pool_ctx, costs, risk["stress"])
@@ -161,14 +171,15 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     log(f"  VAULT: {vctx.days} dias, {len(vctx.t):,} ticks")
     results, skipped_contam = [], []
     for c in finalists:
+        mon.check_stop()
         h = c["h"]
         g = ss.Genome.from_dict(c["genome"])
         stored = store.get(h, "VAULT")
         if stored is None:
-            if h in vault.log["evaluated"]:
+            if vault.used(h, per["VAULT"]):
                 skipped_contam.append(h)   # ja consumiu o cofre em outra execucao sem resultado guardado
                 continue
-            vault.consume([h])
+            vault.consume([h], per["VAULT"])
             vm = sim.simulate(g, vctx, costs)
             store.put(h, "VAULT", c["genome"], vm)
             store.commit()
@@ -183,8 +194,8 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         mon.tick()
 
     # ---------- Fase 5: ranking por regras + relatorios ----------
-    perf = os.path.join(run_dir, "reports_TEST") if test_mode else os.path.join(root, "08_REPORTS", "performance")
-    rej = os.path.join(run_dir, "reports_TEST_rejected") if test_mode else os.path.join(root, "08_REPORTS", "rejected_strategies")
+    perf = os.path.join(run_dir, "reports_TEST" if test_mode else "reports_QUICK") if local else os.path.join(root, "08_REPORTS", "performance")
+    rej = os.path.join(run_dir, "reports_TEST_rejected" if test_mode else "reports_QUICK_rejected") if local else os.path.join(root, "08_REPORTS", "rejected_strategies")
     os.makedirs(perf, exist_ok=True)
     os.makedirs(rej, exist_ok=True)
     rows = []
@@ -202,7 +213,7 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
         with open(os.path.join(out_dir, f"{tier}_{c['h']}.md"), "w", encoding="utf-8") as f:
             f.write(_markdown(rec))
         ea_path = None
-        if tier in ("A", "B") and not test_mode:
+        if tier in ("A", "B") and not local:
             ea_path = ea_generator.write_ea(g, market, risk, os.path.join(root, "07_MQL5", "APPROVED_EAS"), tier)
         mon.finalist({"tier": tier, "hash": c["h"], "family": g.family, "n": c["vault"]["n_trades"],
                       "pf": round(c["vault"]["pf"], 2), "net": round(c["vault"]["net"], 1), "t": round(c["vault_t"], 2),
