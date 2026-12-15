@@ -31,3 +31,11 @@ search:
 
 monte_carlo:
   n_sims: 5000
+
+ai:                          # duas IAs (chaves: ANTHROPIC_API_KEY e GEMINI_API_KEY nos Secrets do Colab)
+  enabled: true
+  claude_model: claude-sonnet-5-5   # somente Sonnet
+  gemini_model: auto                # auto = melhor modelo Gemini disponivel na SUA chave (pode escolher no painel)
+  proposals_per_ai: 15              # robos propostos por IA a cada geracao (chamadas em lote, nao por backtest)
+  max_tokens: 4000
+  timeout_s: 120

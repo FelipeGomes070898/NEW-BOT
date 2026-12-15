@@ -8,6 +8,7 @@ import time
 import traceback
 import pandas as pd
 import bootstrap  # noqa
+import ai_duo as ai_mod
 import cpu_manager
 import data_inventory
 import tick_store
@@ -37,6 +38,7 @@ class Controller:
         self.mon = None
         self._stop_dl = False
         self._inv = (0.0, None)
+        self._ai = (0.0, None)
         self.idle_dir = os.path.join(root, "09_RUNS", "_panel")
         os.makedirs(self.idle_dir, exist_ok=True)
 
@@ -65,6 +67,24 @@ class Controller:
                               int(p["embargo_days"]))
         return [{"name": k, "start": v[0], "end": v[1], "days": round((v[1] - v[0]) / 86_400_000, 1)}
                 for k, v in per.items()]
+
+    def ai_info(self, refresh=False):
+        """Chaves detectadas (nunca expostas) e modelos Gemini descobertos na chave. Cache de 10 min."""
+        if not refresh and self._ai[1] is not None and time.time() - self._ai[0] < 600:
+            return self._ai[1]
+        ck = bool(os.environ.get("ANTHROPIC_API_KEY"))
+        gk = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        info = {"claude": {"key": ck, "model": self.cfg["settings"]["ai"]["claude_model"]},
+                "gemini": {"key": bool(gk), "auto": None, "candidates": [], "error": None}}
+        if gk:
+            try:
+                g = ai_mod.Gemini(gk, "auto", 20)
+                info["gemini"]["auto"] = g.discover()
+                info["gemini"]["candidates"] = g.candidates[:12]
+            except Exception as e:  # noqa
+                info["gemini"]["error"] = repr(e)[:160]
+        self._ai = (time.time(), info)
+        return info
 
     def job_status(self):
         j = dict(self.job)
@@ -142,7 +162,15 @@ class Controller:
             nw = int(p.get("workers") or lim["default"])
             nw = max(1, min(nw, lim["max_cpu"]))
             mon.event("cpu", f"usando {nw} de {lim['max_cpu']} nucleos (RAM permite ate {lim['max_ram']})")
-            res = orchestrator.run_pipeline(self.root, mon.s["run_id"], cfg2, source=src, ds=ds, period=period, n_workers=nw,
+            duo = None
+            if p.get("use_ai") and self.cfg["settings"]["ai"].get("enabled", True):
+                gm = p.get("gemini_model")
+                duo = ai_mod.AIDuo.from_env(self.cfg["settings"]["ai"],
+                                            gemini_model=None if gm in (None, "", "auto") else gm)
+                duo.attach(mon, os.path.join(self.root, "09_RUNS", mon.s["run_id"]))
+                names = ", ".join(f"{a.name}={a.model}" for a in duo.ais) or "nenhuma IA disponivel (confira as chaves)"
+                mon.event("ia", "IAs ativas: " + names)
+            res = orchestrator.run_pipeline(self.root, mon.s["run_id"], cfg2, source=src, ds=ds, period=period, n_workers=nw, ai_duo=duo,
                                             quick=bool(p.get("quick", True)), monitor=mon, overrides=ov,
                                             test_mode=self.test_mode, log=lambda *a: None)
             self.job.update(state="done", note="teste concluido", summary=res["summary"])

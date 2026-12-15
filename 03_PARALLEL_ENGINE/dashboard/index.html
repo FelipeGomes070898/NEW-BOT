@@ -71,6 +71,10 @@ footer{padding:10px 20px 24px;color:var(--mut);font-size:12px}
  </div>
  <div class="seg" id="seg"></div>
  <div class="legend"><span><b class="sIS"></b>In-sample: os robôs nascem e evoluem aqui</span><span><b class="sF"></b>Validação: janelas futuras, parâmetros fixos</span><span><b class="sE"></b>Embargo</span><span><b class="sV"></b>Cofre: teste final, uso único por estratégia</span></div>
+ <div class="row2" id="aiRow">
+  <label><input type="checkbox" id="useAi" checked> Usar as duas IAs (Claude Sonnet + Gemini) para propor e revisar robôs</label>
+  <span class="fld">Modelo Gemini<select id="gmodel"><option value="auto">auto (melhor da sua chave)</option></select></span>
+  <span class="mut" id="aiSt" style="font-size:12px"></span></div>
  <div class="row2">
   <label><input type="checkbox" id="quick" checked> Modo rápido (não registra o cofre; só para testar o funcionamento)</label>
   <label><input type="checkbox" id="sus"> permitir dias incompletos</label>
@@ -86,6 +90,7 @@ footer{padding:10px 20px 24px;color:var(--mut);font-size:12px}
 <div class="card c4"><h2>Velocidade (robôs/s)</h2><div class="kpis"><div class="kpi"><small>agora</small><b id="rate">0</b></div><div class="kpi"><small>tempo decorrido</small><b id="el">0s</b></div></div><canvas id="spark" style="margin-top:10px"></canvas></div>
 <div class="card c4"><h2>Famílias de hipóteses</h2><div id="fams"></div></div>
 <div class="card c4"><h2>Recursos / dados</h2><div id="info" class="mut"></div></div>
+<div class="card c12" id="aiCard" style="display:none"><h2>Duas IAs trabalhando (propõem e revisam; quem aprova são as regras estatísticas)</h2><div class="kpis" id="aiKp"></div><div id="aiIdeas" class="mut" style="margin-top:8px;font-size:12.5px"></div></div>
 <div class="card c7"><h2>Robôs sendo gerados e testados agora</h2><div class="feed" id="recent"></div></div>
 <div class="card c5"><h2>Linha do tempo</h2><div class="feed" id="feed"></div></div>
 <div class="card c12"><h2>Melhores da triagem in-sample <span class="mut" style="text-transform:none">(triagem não é aprovação)</span></h2><div style="overflow:auto"><table id="lb"></table></div></div>
@@ -114,6 +119,9 @@ function render(s){
  $('eta').textContent=s.rate>0&&s.total>s.done?'faltam ~'+fmt((s.total-s.done)/s.rate):'';
  const k=s.counts;$('funnel').innerHTML=[['Testados (in-sample)',k.tested],['Passaram na triagem',k.passed_screen],['Sobreviveram às janelas futuras',k.survived_validation],['Finalistas no cofre',k.finalists],
   ['<span class="chip tA">A</span>',k.A],['<span class="chip tB">B</span>',k.B],['<span class="chip tC">C</span>',k.C],['<span class="chip tREPROVADA">Reprovadas</span>',k.REPROVADA]].map(([a,v])=>`<div class="fs"><small>${a}</small><b>${(v||0).toLocaleString()}</b></div>`).join('');
+ const ai=s.ai||{};$('aiCard').style.display=Object.keys(ai).length?'block':'none';
+ $('aiKp').innerHTML=Object.entries(ai).map(([n,a])=>`<div class="kpi" style="grid-column:span 2"><small>${n==='claude'?'Claude (Sonnet)':'Gemini'} · ${esc(a.model)} ${a.active?'':'· <span style="color:var(--bad)">desativada por erros</span>'}</small><b>${a.accepted} aceitos</b><div class="mut" style="font-size:12px">${a.proposed} propostos · ${a.vetoed} vetados pela outra IA · ${a.invalid} inválidos · ${a.passed_screen} passaram na triagem<br>${a.calls} chamadas · ${(a.in||0).toLocaleString()} tokens entrada / ${(a.out||0).toLocaleString()} saída · ${a.errors} erros</div></div>`).join('');
+ $('aiIdeas').innerHTML=(s.ai_ideas||[]).length?'<b>Ideias que exigem código novo (não aplicadas):</b><br>'+s.ai_ideas.map(i=>`• (${i.by}) ${esc(i.text)}`).join('<br>'):'';
  $('rate').textContent=s.rate; $('el').textContent=fmt((s.finished?s.updated:Date.now()/1000)-s.started); spark(s.rate_hist);
  $('fams').innerHTML=Object.entries(s.families).map(([f,v])=>`<div class="fam"><span class="chip f-${f}">${f}</span><div class="bar"><i style="width:${v.tested?v.passed/v.tested*100:0}%;background:var(--ok)"></i></div><span class="mut">${v.passed}/${v.tested}</span></div>`).join('')||'<span class="mut">aguardando…</span>';
  const i=s.info;$('info').innerHTML=[i.resources&&`Núcleos: <b>${i.resources.cores}</b> · workers: <b>${i.resources.workers}</b> (limite por ${i.resources.limited_by})`,i.resources&&`RAM livre: ${i.resources.ram_available_gb} GB · GPU: ${i.resources.gpu_present?'sim (não usada)':'não'}`,
@@ -158,7 +166,10 @@ async function preview(){try{const r=await api('/api/preview',params());if(r.err
  const t0=r[0].start,t1=r[r.length-1].end,W=t1-t0;let h='',pos=t0;
  r.forEach(p=>{if(p.start>pos)h+=`<div class="sE" style="flex:${(p.start-pos)/W}" title="embargo"></div>`;const c=p.name==='IS'?'sIS':p.name==='VAULT'?'sV':'sF';
   h+=`<div class="${c}" style="flex:${(p.end-p.start)/W}" title="${iso(p.start)} → ${iso(p.end)} (${p.days} dias)">${p.name} · ${p.days.toFixed(0)}d</div>`;pos=p.end});$('seg').innerHTML=h}catch(e){}}
-function params(){return{source:$('src').value,date_from:$('dFrom').value,date_to:$('dTo').value,is_frac:$('isFrac').value/100,folds:+$('folds').value,holdout_months:+$('vault').value,embargo_days:+$('emb').value,preset:$('preset').value,quick:$('quick').checked,workers:+$('cpu').value,allow_suspect:$('sus').checked}}
+function params(){return{source:$('src').value,date_from:$('dFrom').value,date_to:$('dTo').value,is_frac:$('isFrac').value/100,folds:+$('folds').value,holdout_months:+$('vault').value,embargo_days:+$('emb').value,preset:$('preset').value,quick:$('quick').checked,workers:+$('cpu').value,use_ai:$('useAi').checked,gemini_model:$('gmodel').value,allow_suspect:$('sus').checked}}
+async function loadAi(){try{const a=await api('/api/ai');const g=a.gemini;const sel=$('gmodel'),old=sel.value;
+ sel.innerHTML='<option value="auto">auto'+(g.auto?' → '+esc(g.auto):'')+'</option>'+(g.candidates||[]).map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');sel.value=old&&[...sel.options].some(o=>o.value===old)?old:'auto';
+ $('aiSt').innerHTML=`Claude: ${a.claude.key?'<b class="pos">chave ok</b> ('+esc(a.claude.model)+')':'<b class="neg">sem ANTHROPIC_API_KEY</b>'} · Gemini: ${g.key?(g.error?'<b class="neg">'+esc(g.error)+'</b>':'<b class="pos">chave ok</b>'):'<b class="neg">sem GEMINI_API_KEY</b>'}`}catch(e){}setTimeout(loadAi,300000)}
 async function loadInv(){try{const r=await api('/api/inventory');if(r.error)throw 0;INV=r;hasCtl=true;$('dataCard').style.display='block';$('ctlCard').style.display='block';renderData()}catch(e){hasCtl=false}setTimeout(loadInv,5000)}
 async function pollJob(){if(hasCtl){try{const j=await api('/api/job');busy=j.state==='running';const d=j.progress||{};
  $('btnStart').disabled=busy||!INV||!INV.sources.length;$('btnDl').disabled=busy;$('btnStop').disabled=!busy;
@@ -175,5 +186,5 @@ $('btnStart').onclick=async()=>{const r=await api('/api/start',params());if(r.ok
 $('btnStop').onclick=()=>api('/api/stop',{});
 $('btnDl').onclick=async()=>{const r=await api('/api/download',{start:$('dlFrom').value,end:$('dlTo').value});if(r.ok===false)$('jobLine').innerHTML='<b class="neg">'+esc(r.error)+'</b>'};
 {const t=new Date(),e=iso(Date.UTC(t.getUTCFullYear(),t.getUTCMonth(),t.getUTCDate())),b=iso(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()-3,t.getUTCDate()));$('dlFrom').value=b;$('dlTo').value=e}
-loadInv();pollJob();poll();
+loadInv();loadAi();pollJob();poll();
 </script></body></html>

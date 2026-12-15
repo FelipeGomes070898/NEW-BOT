@@ -51,6 +51,8 @@ class _H(http.server.SimpleHTTPRequestHandler):
             try:
                 if u.path == "/api/inventory":
                     return self._json(self.ctl.inventory())
+                if u.path == "/api/ai":
+                    return self._json(self.ctl.ai_info(refresh="refresh" in u.query))
                 if u.path == "/api/job":
                     return self._json(self.ctl.job_status())
             except Exception as e:  # noqa

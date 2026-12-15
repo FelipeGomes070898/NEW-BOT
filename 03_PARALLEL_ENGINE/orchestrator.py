@@ -24,6 +24,7 @@ import scoring
 import ranking
 import ea_generator
 import live_monitor
+import ai_duo as ai_mod
 
 
 def _log_default(*a):
@@ -31,7 +32,7 @@ def _log_default(*a):
 
 
 def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_log_default,
-                 test_mode=False, overrides=None, monitor=None, period=None, quick=False):
+                 test_mode=False, overrides=None, monitor=None, period=None, quick=False, ai_duo=None):
     settings, market, risk = cfg["settings"], cfg["market"], cfg["risk"]
     sc = dict(settings["search"])
     sc.update(overrides or {})
@@ -70,6 +71,9 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
                          slices={k: f"{c.days} dias, {len(c.t):,} ticks" for k, c in ctxs.items()})
     mon.s["info"]["warnings"] = [w for w in cfg.get("warnings", [])] + ["swap/rollover NAO modelado"]
     mon.flush(True)
+    if ai_duo:
+        ai_duo.attach(mon, run_dir)
+        mon.s["info"]["warnings"].append("IAs (Claude + Gemini) so propoem e revisam com dados in-sample; aprovacao e por regras estatisticas")
 
     warnings = list(cfg.get("warnings", []))
     warnings.append("swap/rollover NAO modelado; compare com o Strategy Tester do MT5 antes de operar")
@@ -95,6 +99,12 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
             scored = [(g, f) for g, f in scored if f is not None]
             pop = se.next_generation(scored, int(sc["population"]), seed + gen, prior,
                                      sc["elite_frac"], sc["mutation_rate"])
+        if ai_duo and ai_duo.ais:
+            have = {g.hash() for g in pop}
+            brief = ai_mod.build_briefing({h: (gd, m) for h, (gd, m) in is_rows.items()
+                                           if gd["meta"].get("gen", -1) < gen})
+            extra = [g for g in ai_duo.propose(gen, brief, prior | have) if g.hash() not in have]
+            pop = pop + extra
         for g in pop:
             g.meta["gen"] = gen
         done = store.done("IS")
@@ -119,6 +129,8 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
     n_tested = len(is_rows)
     log(f"in-sample: {n_tested} testadas, {len(scored)} passaram na triagem")
     mon.counts(tested=n_tested, passed_screen=len(scored))
+    if ai_duo:
+        ai_duo.note_screen_results({h for h, _, _, _ in scored})
     mon.event("triagem", f"{len(scored)} de {n_tested} passaram na triagem in-sample")
 
     # ---------- Fase 2: validacao em janelas posteriores (parametros fixos) ----------
@@ -225,6 +237,14 @@ def run_pipeline(root, run_id, cfg, source=None, ds=None, n_workers=None, log=_l
                      "vault_t": round(c["vault_t"], 2), "mc_dd95": c["mc"].get("dd_p95_pct"),
                      "ruin": c["mc"].get("ruin_prob"), "mean_daily": c["vault"]["mean_daily"], "ea": ea_path})
     rows.sort(key=lambda r: ("ABC".find(r["tier"]) if r["tier"] in "ABC" else 9, -r["vault_t"]))
+    if ai_duo and ai_duo.ais and rows:
+        mon.phase("Parecer das IAs sobre os finalistas (somente relatorio)")
+        fin = [{"hash": r["hash"], "faixa": r["tier"], "familia": r["family"], "tf": r["tf"], "ops_cofre": r["vault_trades"],
+                "pf_cofre": round(r["vault_pf"], 2), "liquido_cofre_usd": round(r["vault_net"], 1),
+                "t_cofre": r["vault_t"], "dd95_mc_pct": r["mc_dd95"], "prob_ruina": r["ruin"]} for r in rows]
+        op = ai_duo.opinion(fin, perf, run_id)
+        if op:
+            mon.event("ia", "parecer das IAs salvo em " + os.path.basename(op))
     csv_path = os.path.join(perf, f"ranking_{run_id}.csv")
     if rows:
         with open(csv_path, "w", newline="") as f:
