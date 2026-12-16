@@ -11,6 +11,7 @@ def _arg(name, default):
     return default
 CORES = max(1, min(int(_arg("--cores", os.environ.get("FAB_CORES", "2"))), os.cpu_count() or 1))      # quantidade de nucleos que o sistema pode usar
 HOST = _arg("--host", os.environ.get("FAB_HOST", "127.0.0.1"))
+TOKEN = os.environ.get("FAB_TOKEN", "")      # se definido, o painel exige ?k=TOKEN (depois guarda em cookie): protege o painel quando exposto por tunel
 try:
     if hasattr(os, "sched_setaffinity"): os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[:CORES])); print("afinidade ok:", CORES, "nucleos")      # Linux/Colab
     else:
@@ -26,6 +27,12 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
+        if TOKEN:
+            ck = dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";") if "=" in c)
+            if q.get("k", [""])[0] == TOKEN and u.path in ("/", "/index.html"):
+                b = open(os.path.join(HERE, "static", "index.html"), "rb").read(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Set-Cookie", "fab=" + TOKEN + "; Path=/; HttpOnly; SameSite=Lax; Secure"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+            if ck.get("fab") != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path in ("/", "/index.html"): return self.send(200, open(os.path.join(HERE, "static", "index.html"), "rb").read(), "text/html")
         if u.path == "/api/state": return self.send(200, json.dumps(F.snapshot(int(q.get("since", ["0"])[0])), default=lambda o: o.item() if hasattr(o, "item") else str(o)))
         if u.path == "/api/set":

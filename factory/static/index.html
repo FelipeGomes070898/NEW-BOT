@@ -110,12 +110,12 @@ function pose(w,sit){
   w.legL.rotation.x=w.legR.rotation.x=0;w.legL.position.set(-.2,.4,0);w.legR.position.set(.2,.4,0);
   w.armL.rotation.x=w.armR.rotation.x=0;w.armL.position.set(-.48,1.0,0);w.armR.position.set(.48,1.0,0);}
 }
-const STAGES=['TREINO','VALIDAÇÃO','CONTA','APRIMORAR','ROBUSTEZ','META DIÁRIA'];
+const STAGES=['TREINO','VALIDAÇÃO','CONTA','APRIMORAR','ROBUSTEZ','HOLDOUT','META DIÁRIA'];
 function draw(w,s){
  const x=w.c.getContext('2d'),W_=512,H=320;x.fillStyle='#070b14';x.fillRect(0,0,W_,H);
  if(!s||s.state==='idle'){x.fillStyle='#64748b';x.font='22px sans-serif';x.fillText('aguardando robô…',130,165);w.t.needsUpdate=true;return}
  x.fillStyle='#0f172a';x.fillRect(0,0,W_,34);x.fillStyle='#38bdf8';x.font='bold 17px monospace';x.fillText('#'+s.rid+' '+(s.spec?s.spec.fam:''),10,23);
- let px=8;STAGES.forEach(n=>{const st=(s.stages||[]).find(a=>a.name===n);if(n==='APRIMORAR'&&!st)return;x.fillStyle=!st?'#1e293b':st.ok?'#065f46':'#7f1d1d';x.fillRect(px,40,76,18);x.fillStyle='#e2e8f0';x.font='10px monospace';x.fillText(n.slice(0,11),px+3,53);px+=80});
+ let px=8;STAGES.forEach(n=>{const st=(s.stages||[]).find(a=>a.name===n);if(n==='APRIMORAR'&&!st)return;x.fillStyle=!st?'#1e293b':st.ok?'#065f46':'#7f1d1d';x.fillRect(px,40,64,18);x.fillStyle='#e2e8f0';x.font='10px monospace';x.fillText(n.slice(0,9),px+3,53);px+=68});
  const eq=s.eq||[];
  if(eq.length>1){const base=eq[0],mn=Math.min(...eq,0),mx=Math.max(...eq,base),r=(mx-mn)||1;x.strokeStyle='#1e293b';x.beginPath();const y0=H-30-(base-mn)/r*(H-110);x.moveTo(0,y0);x.lineTo(W_,y0);x.stroke();
   x.strokeStyle=eq[eq.length-1]>=base?'#34d399':'#f87171';x.lineWidth=2;x.beginPath();eq.forEach((v,k)=>{const X=10+k/(eq.length-1)*(W_-20),Y=H-30-(v-mn)/r*(H-110);k?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke();
@@ -127,7 +127,7 @@ function draw(w,s){
 function applyState(st){
  state=st;const c=st.counts;
  document.getElementById('k-ger').textContent=c.gerados;document.getElementById('k-rate').textContent=st.rate;document.getElementById('k-rob').textContent=c.robustos;document.getElementById('k-meta').textContent=c.meta;
- const fun=[['Gerados',c.gerados],['Treino ✔',c.treino],['Validação ✔',c.valid],['Conta ✔',c.conta],['Dobrou a banca',c.dobrou],['Aprimorados',c.aprimorados],['Robustez ✔',c.robustos],['Meta diária ✔',c.meta]];const mx=Math.max(c.gerados,1);
+ const fun=[['Gerados',c.gerados],['Treino ✔',c.treino],['Validação ✔',c.valid],['Conta ✔',c.conta],['Dobrou a banca',c.dobrou],['Aprimorados',c.aprimorados],['Robustez ✔',c.robustos],['Holdout ✔ (de '+(c.holdout_vistos||0)+' vistos)',c.holdout||0],['Meta diária ✔',c.meta]];const mx=Math.max(c.gerados,1);
  document.getElementById('fun').innerHTML=fun.map(([n,v])=>`<div class="fr"><span>${n}</span><div class="bar"><i style="width:${Math.max(v/mx*100,v?1.5:0)}%"></i></div><em>${v}</em></div>`).join('');
  st.slots.forEach((s,i)=>{const w=W[i];if(!w)return;const key=s.rid+'|'+(s.stages?s.stages.length:0)+'|'+s.state;
   if(key!==w.key){w.key=key;draw(w,s);pose(w,!(s.state==='done'));

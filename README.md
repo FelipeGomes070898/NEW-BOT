@@ -8,7 +8,7 @@ Sistema completo + dados reais de backtest. Tudo fica neste repositório do GitH
 - `XAUUSD_M1.csv` velas de 1 minuto do ouro (HFM, jul/2022 a dez/2026), base dos testes
 - `ticks_1s.npz` ticks reais de compra/venda da HFM (16/11 a 10/12/2026) em barras de 1 segundo
 - `iniciar_windows.bat` abre o sistema no Windows
-- `Fabrica_de_Robos_Colab.ipynb` roda no Google Colab, baixando este repositório
+- `Fabrica_de_Robos_Colab.ipynb` roda no Google Colab e abre o painel num link externo (túnel Cloudflare, protegido por senha no link)
 - `robos_aprovados/` robôs aprovados (.json) e fontes .mq5, enviados pelo Colab
 
 ## Windows
@@ -33,3 +33,14 @@ Crie `factory/telegram.json`: `{"token": "SEU_TOKEN", "chat_id": "ID_DO_GRUPO", 
 
 - A simulação usa velas de 1 min; no MT5 real com ticks ela superestimou o lucro em ~5x. Por isso o sistema aplica desconto (lucro x0,25, queda x2,5), exige PF>=1,3, Sharpe>=1, meses/janelas positivos e lucro nos ticks reais.
 - Nenhum resultado é garantia de lucro. Valide todo robô no Strategy Tester do MT5 (ticks reais) e em demo. Os robôs só devem rodar em conta DEMO.
+
+## Testes estilo StrategyQuant (já no motor)
+
+- Treino, validação e teste para desenvolver; **holdout final intocado** (01/05/2026 a 15/11/2026): só os finalistas o veem, uma vez.
+- Razão OOS/IS mínima na validação.
+- Monte Carlo: embaralha a ordem das trades, remove os maiores ganhos, omite operações, spread +100% e variação de parâmetros.
+- Walk-forward de 6 meses e walk-forward com reotimização.
+- Confirmação em ticks reais (16/11 a 10/12/2026).
+- Correlação entre robôs: não salva quem repete a curva diária (correlação acima de 0,85) de um robô salvo melhor.
+
+Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e conciliação operação a operação com o Strategy Tester.
