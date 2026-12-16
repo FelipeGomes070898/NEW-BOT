@@ -1,9 +1,10 @@
 # segredos: NUNCA versionar
-telegram.json
+factory/telegram.json
 *.env
-.env
 # gerados em execucao
+factory/aprovados/
+factory/mt5_out/
+factory/server.log
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
-*.log

@@ -1,40 +1,35 @@
-# XAU QUANT AI ENGINE
+# Fábrica de Robôs XAUUSD (ouro)
 
-Motor de pesquisa quantitativa para gerar, testar e validar robôs MT5 (XAUUSD) com dados reais, rodando no Google Colab.
+Sistema completo + dados reais de backtest. Tudo fica neste repositório do GitHub; não usa Google Drive.
 
-**Armazenamento: GitHub.** Este repositório substitui o Google Drive: código, configuração, relatórios e checkpoints ficam aqui.
+## O que tem aqui
 
-## Regras do projeto
+- `factory/` o sistema (motor, painel web, teste em ticks, qualidade, exportador MQL5, Telegram)
+- `XAUUSD_M1.csv` velas de 1 minuto do ouro (HFM, jul/2022 a dez/2026), base dos testes
+- `ticks_1s.npz` ticks reais de compra/venda da HFM (16/11 a 10/12/2026) em barras de 1 segundo
+- `iniciar_windows.bat` abre o sistema no Windows
+- `Fabrica_de_Robos_Colab.ipynb` roda no Google Colab, baixando este repositório
+- `robos_aprovados/` robôs aprovados (.json) e fontes .mq5, enviados pelo Colab
 
-- Nunca inventar ticks, fabricar candles ou aprovar robôs com resultados simulados como se fossem reais.
-- Candles M1 não viram ticks fictícios. Sem ticks no período, o teste é identificado como teste de candles.
-- A IA propõe hipóteses; a aprovação é feita por regras estatísticas independentes.
+## Windows
 
-## Estrutura
+1. Instale o Python 3.10+ e rode `pip install numpy pandas`
+2. Clone ou baixe este repositório
+3. Dois cliques em `iniciar_windows.bat` (ou `cd factory` e `python server.py 8765 --cores 2`)
+4. Abra http://localhost:8765
 
-```
-00_CONFIG/            configurações (settings, risco, mercado)
-01_DATA/              RAW_TICKS, RAW_CANDLES, PROCESSED, DATA_VALIDATION
-02_AI_ENGINE/         geração, análise e evolução de estratégias
-03_PARALLEL_ENGINE/   CPU manager, worker pool, scheduler
-04_BACKTEST/          motor de ticks, simulador de execução, custos
-05_VALIDATION/        walk-forward, Monte Carlo, robustez
-06_RANKING/           score e ranking
-07_MQL5/              EA_GENERATOR e APPROVED_EAS
-08_REPORTS/           performance e rejected_strategies
-XAU_QUANT_AI_COLAB.ipynb
-```
+## Google Colab
 
-## Como usar no Colab
+1. Abra `Fabrica_de_Robos_Colab.ipynb` pelo GitHub (Arquivo → Abrir notebook → GitHub).
+2. Crie nos Secrets do Colab a chave `GITHUB_TOKEN` (permissão de escrita só neste repositório) para salvar os robôs de volta aqui.
+3. Opcional, para o Telegram: Secrets `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`.
+4. Ambiente de execução → Executar tudo.
 
-1. Abra `XAU_QUANT_AI_COLAB.ipynb` pelo GitHub (Arquivo → Abrir notebook → GitHub → `FelipeGomes070898/NEW-BOT`).
-2. Execute as células. O notebook clona este repositório e mede os núcleos disponíveis.
-3. Para salvar checkpoints e relatórios de volta no GitHub, crie nos Secrets do Colab a chave `GITHUB_TOKEN` (token com permissão de escrita só neste repositório).
+## Telegram (Windows)
 
-## Dados grandes
+Crie `factory/telegram.json`: `{"token": "SEU_TOKEN", "chat_id": "ID_DO_GRUPO", "digest_minutes": 60}`. O arquivo é ignorado pelo git. Nunca o compartilhe.
 
-O GitHub recusa arquivos acima de 100 MB. Dados de ticks em Parquet devem usar Git LFS ou ser particionados por mês em arquivos menores.
+## Avisos honestos
 
-## Segredos
-
-Tokens (Telegram, GitHub) ficam nos Secrets do Colab ou em arquivos ignorados pelo `.gitignore`. Nunca no repositório.
+- A simulação usa velas de 1 min; no MT5 real com ticks ela superestimou o lucro em ~5x. Por isso o sistema aplica desconto (lucro x0,25, queda x2,5), exige PF>=1,3, Sharpe>=1, meses/janelas positivos e lucro nos ticks reais.
+- Nenhum resultado é garantia de lucro. Valide todo robô no Strategy Tester do MT5 (ticks reais) e em demo. Os robôs só devem rodar em conta DEMO.
