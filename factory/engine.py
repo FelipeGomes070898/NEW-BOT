@@ -816,10 +816,14 @@ class Factory:
             elif (self.counts["gerados"] + self.carried) > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
             else: spec = rand_spec(rng); origem = "aleatório"
             k = spec_key(spec); tries = 0
-            while k in self.seen and tries < 8:      # memoria: nao testa de novo o que ja foi testado (nesta sessao ou nas anteriores)
+            while k in self.seen and tries < 30:      # memoria: nao testa de novo o que ja foi testado (nesta sessao ou nas anteriores)
                 tries += 1
                 with self.lock: self.counts["repetidos"] += 1
-                spec = mutate(rng.choice(self.elite)[1], rng) if (origem == "evolução" and self.elite) else (self.learned_spec(rng) if origem == "aprendizado" else rand_spec(rng)); k = spec_key(spec)
+                if tries <= 2 and origem == "evolução" and self.elite: spec = mutate(rng.choice(self.elite)[1], rng)
+                elif tries <= 2 and origem == "aprendizado": spec = self.learned_spec(rng)
+                else: spec = rand_spec(rng); origem = "aleatório"      # evolucao/aprendizado esgotaram a vizinhanca: volta a explorar o espaco todo
+                k = spec_key(spec)
+            if k in self.seen: continue                # nunca testa de novo
             with self.lock: self.seen.add(k); self.newk.append(k)
             if True:
                 try: stages, final, verdict = self.run_eval(spec, rng.randrange(1 << 30)) if self.pool else evaluate(spec, rng)
