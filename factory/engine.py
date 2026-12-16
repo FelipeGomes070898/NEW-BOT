@@ -1,7 +1,7 @@
 """FABRICA DE ROBOS (estilo StrategyQuant) - XAUUSD M5, dados reais exportados do MT5 (HFM).
 Funil: gerar -> TREINO -> VALIDACAO -> CONTA (bancas US$100-1000, testa lotes 0,01-0,5; zerou=descarta, dobrou=aprimora) -> ROBUSTEZ -> META DIARIA.
 Spec de uma estrategia: {"fam","p":{...},"filters":[...],"tp","sl"}  (TP/SL em ATR14 M5, saida por tempo 48 barras)."""
-import glob, os, json, time, random, threading, itertools, math
+import glob, os, json, time, random, threading, itertools, math, hashlib
 from functools import lru_cache
 import numpy as np, pandas as pd
 
@@ -740,10 +740,14 @@ def eval_task(spec, seed, cfg=None):
     if cfg: CFG.update(cfg)      # cada processo tem a sua copia de CFG: leva as configuracoes do painel junto com a tarefa
     return evaluate(spec, random.Random(seed))
 
+def spec_key(spec):
+    """identidade da estrategia (mesmos parametros = mesmo robo): 48 bits do sha1 do JSON canonico"""
+    return int(hashlib.sha1(json.dumps(spec, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12], 16)
+
 class Factory:
     def __init__(self, workers=10, procs=0):
-        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
-        self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
+        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
+        self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
     def learn_update(self, spec, t0):
@@ -809,12 +813,20 @@ class Factory:
             with self.lock: self.rid += 1; rid = self.rid
             if self.queue: spec = self.queue.pop(0); origem = "LLM"
             elif self.elite and rng.random() < self.evolve: spec = mutate(rng.choice(self.elite)[1], rng); origem = "evolução"
-            elif self.counts["gerados"] > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
+            elif (self.counts["gerados"] + self.carried) > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
             else: spec = rand_spec(rng); origem = "aleatório"
+            k = spec_key(spec); tries = 0
+            while k in self.seen and tries < 8:      # memoria: nao testa de novo o que ja foi testado (nesta sessao ou nas anteriores)
+                tries += 1
+                with self.lock: self.counts["repetidos"] += 1
+                spec = mutate(rng.choice(self.elite)[1], rng) if (origem == "evolução" and self.elite) else (self.learned_spec(rng) if origem == "aprendizado" else rand_spec(rng)); k = spec_key(spec)
+            self.seen.add(k)
             if True:
                 try: stages, final, verdict = self.run_eval(spec, rng.randrange(1 << 30)) if self.pool else evaluate(spec, rng)
                 except Exception as e: self.log(slot, "erro", f"{e!r}"); continue
             t0s = stages[0][3]; self.learn_update(spec, t0s)
+            if any(x[0] == "CUSTO REAL" and x[1] for x in stages):      # so os testes caros vao para a memoria permanente (os baratos se refazem em milissegundos)
+                with self.lock: self.pend.append(f"{k:012x} {verdict[:60]}")
             tks = [x for x in stages if x[0] == "TICKS REAIS"]
             if tks: self.learn_ticks(spec, tks[0][1])
             if t0s.get("n", 0) >= 100 and t0s["R"] > -0.02:
@@ -910,6 +922,43 @@ class Factory:
                        "\nCopie Experts/ para MQL5/Experts e Include/ para MQL5/Include, compile no MetaEditor e teste no Strategy Tester (ticks reais) e em conta DEMO. Nenhum resultado garante lucro.\n")
         return nm, buf.getvalue()
 
+    def load_memory(self, d):
+        """carrega o que ja foi testado e o que foi aprendido em sessoes anteriores (pasta d)"""
+        self.mem_dir = d; os.makedirs(d, exist_ok=True); n = 0
+        for f_ in sorted(glob.glob(os.path.join(d, "vistos_*.txt"))):
+            for ln in open(f_, encoding="utf-8"):
+                h = ln.split(" ", 1)[0].strip()
+                if len(h) == 12:
+                    try: self.seen.add(int(h, 16)); n += 1
+                    except ValueError: pass
+        self.seen_loaded = n
+        fs = sorted(glob.glob(os.path.join(d, "aprendizado_*.json")))
+        if fs:
+            try:
+                j = json.load(open(fs[-1], encoding="utf-8"))
+                for nm in ("fam", "filt", "tp", "sl", "grid"): self.L[nm] = {k: list(v) for k, v in j["L"].get(nm, [])}
+                self.hs = np.array(j["hs"], dtype=float); self.hc = np.array(j["hc"], dtype=float); self.elite = [(float(a), b) for a, b in j["elite"]]; self.carried = int(j.get("gerados", 0))
+                print(f"memória: {n} robôs testados e aprendizado de {self.carried} robôs carregados de {os.path.basename(fs[-1])}")
+            except Exception as e: print("memória de aprendizado ilegível, começando do zero:", repr(e))
+        else: print(f"memória: {n} robôs testados carregados (sem aprendizado salvo ainda)")
+
+    def save_memory(self):
+        d = self.mem_dir
+        if not d: return
+        os.makedirs(d, exist_ok=True)
+        with self.lock:
+            pend = self.pend; self.pend = []; L = {nm: [[k, list(v)] for k, v in self.L[nm].items()] for nm in self.L}; hs = self.hs.tolist(); hc = self.hc.tolist(); elite = [[sc, sp] for sc, sp in self.elite]; g = self.counts["gerados"] + self.carried
+        if pend:
+            with open(os.path.join(d, f"vistos_{self.sess}.txt"), "a", encoding="utf-8") as fh: fh.write("\n".join(pend) + "\n")
+        fin = os.path.join(d, f"aprendizado_{self.sess}.json"); tmp = fin + ".tmp"
+        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
+
+    def mem_loop(self):
+        while not self.stop:
+            self.wait(60)
+            try: self.save_memory()
+            except Exception as e: self.log(-1, "erro", f"memória: {e!r}")
+
     def run_eval(self, spec, seed):
         with self.lock: self.inflight += 1
         try:
@@ -950,4 +999,4 @@ class Factory:
         lv = self.learn_view(); cpu = self.cpu_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], cands=[{k: v for k, v in c.items() if k != "spec"} for c in sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-40:][::-1]], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), cpu=cpu, inflight=self.inflight, procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), mem=dict(carregados=self.seen_loaded, total=len(self.seen), repetidos=self.counts["repetidos"]), cpu=cpu, inflight=self.inflight, procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))

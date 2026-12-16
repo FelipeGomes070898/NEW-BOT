@@ -63,7 +63,8 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(next((a for a in sys.argv[1:] if a.isdigit()), 8765))
-    F.start()
+    F.load_memory(os.environ.get("FAB_STATE") or os.path.join(HERE, "estado"))      # memoria de sessoes anteriores (no Colab: pasta do branch dados do GitHub)
+    F.start(); threading.Thread(target=F.mem_loop, daemon=True).start()
     try:
         import telegram_notify; telegram_notify.digest_loop(F.snapshot, log=lambda m: F.log(-1, 'veredito', m))
     except Exception as e: print('Telegram desligado:', e)

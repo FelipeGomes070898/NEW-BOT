@@ -9,7 +9,7 @@ Sistema completo + dados reais de backtest. Tudo fica neste repositório do GitH
 - `ticks_1s.npz` ticks reais de compra/venda da HFM (16/11 a 10/12/2026) em barras de 1 segundo
 - `iniciar_windows.bat` abre o sistema no Windows
 - `Fabrica_de_Robos_Colab.ipynb` roda no Google Colab e abre o painel num link externo (túnel Cloudflare, protegido por senha no link)
-- `robos_aprovados/` robôs aprovados (.json) e fontes .mq5, enviados pelo Colab
+- Branch `dados` (separado do código): `robos_aprovados/<sessão>/` (.json e .mq5) e `memoria/` (o que já foi testado + aprendizado, para não repetir testes quando o Colab reinicia)
 
 ## Windows
 
