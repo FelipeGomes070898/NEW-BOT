@@ -4,9 +4,9 @@ import numpy as np
 
 def series(spec, d, E, stress=0.0):
     if "grid" in spec:
-        tr = E.grid_run(spec, 0, d.n, stress=stress); idx = np.array([x[0] for x in tr], dtype=int); pnl = np.array([x[1] for x in tr], dtype=float)
+        tr = E.grid_run(spec, 0, d.dev, stress=stress); idx = np.array([x[0] for x in tr], dtype=int); pnl = np.array([x[1] for x in tr], dtype=float)
     else:
-        seq = E.sequential(E.trades(spec, 0, d.n, stress)); idx = seq[:, 0].astype(int) if len(seq) else np.zeros(0, dtype=int); pnl = (seq[:, 1] * spec["sl"] * d.A[idx]).astype(float) if len(seq) else np.zeros(0)
+        seq = E.sequential(E.trades(spec, 0, d.dev, stress)); idx = seq[:, 0].astype(int) if len(seq) else np.zeros(0, dtype=int); pnl = (seq[:, 1] * spec["sl"] * d.A[idx]).astype(float) if len(seq) else np.zeros(0)
     return idx, pnl
 
 def metrics(spec, d, E, CFG):
@@ -16,7 +16,7 @@ def metrics(spec, d, E, CFG):
     ts = d.idx[idx]; ym = ts.year * 100 + ts.month; ums = np.unique(ym); mp = np.array([pnl[ym == m].sum() for m in ums]); mpos = float((mp > 0).mean()); worst_m = float(mp.min())
     days = d.idx.normalize(); ud = np.unique(days.values); di = np.searchsorted(ud, ts.normalize().values); dp = np.bincount(di, weights=pnl, minlength=len(ud))
     dp = dp[dp != 0] if (dp != 0).sum() > 30 else dp; sharpe = float(dp.mean() / dp.std() * np.sqrt(252)) if dp.std() > 0 else 0.0
-    edges = np.linspace(0, d.n, 6).astype(int); fold = []
+    edges = np.linspace(0, d.dev, 6).astype(int); fold = []
     for a, b in zip(edges[:-1], edges[1:]):
         m = (idx >= a) & (idx < b); fold.append(float(pnl[m].sum()) if m.any() else 0.0)
     fpos = int(sum(1 for x in fold if x > 0)); exp_ = float(pnl.mean())
