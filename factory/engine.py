@@ -581,7 +581,7 @@ def holdout_gate(spec, bank, lot):
     a["txt"] = f"período final intocado {d.idx[lo].date()} a {d.idx[hi - 1].date()}: banca US${bank:.0f} · lote {a['lot']} (escolhido {lot}) → US${a['final']} | {a['trades']} ops | DD {a['maxdd']}%"; return ok, a
 
 # ------------------------------------------------------------------ funil
-CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.55, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=100.0, banks=[100, 250, 500, 1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=1.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
+CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.70, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=1000.0, banks=[1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=30.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
 
 def evaluate(spec, rng, improve=True):
     """devolve lista de etapas [(nome, ok, texto, extra)], spec final e veredito"""
@@ -729,7 +729,7 @@ def eval_task(spec, seed, cfg=None):
 class Factory:
     def __init__(self, workers=10, procs=0):
         self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
-        self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
+        self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
     def learn_update(self, spec, t0):
@@ -821,6 +821,14 @@ class Factory:
                     if nm == "APRIMORAR" and ok: self.counts["aprimorados"] += 1
                 self.log(slot, "ok" if ok else "falha", f"#{rid} {nm}: {txt}"); self.wait(pace * 0.2)
             S.update(state="done", verdict=verdict, spec=final, name=spec_name(final))
+            if not (verdict.startswith("APROVADO") or "vale usar" in verdict):      # candidatos: passaram da conta mas pararam antes da meta final (nao aprovados)
+                okn = [x[0] for x in stages if x[1]]
+                if "TREINO" in okn and "VALIDAÇÃO" in okn:
+                    bad = next((x for x in stages if not x[1]), None); ex = next((x[3] for x in reversed(stages) if isinstance(x[3], dict) and "daily" in x[3]), {}); cx = next((x[3] for x in stages if x[0] == "CONTA"), {})
+                    cs = dict(final) if isinstance(final, dict) else dict(spec)
+                    if cx.get("lot") and not cs.get("lot"): cs["lot"] = cx["lot"]
+                    cr = dict(rid=rid, name=spec_name(final), spec=cs, passed=okn, stopped=(bad[0] if bad else "?"), why=(bad[2][:160] if bad else ""), verdict=verdict[:200], daily=ex.get("daily"), final=ex.get("final"), t=time.strftime("%H:%M:%S"))
+                    with self.lock: self.cands.append(cr); self.cands = self.cands[-300:]
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
                 rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
@@ -871,6 +879,23 @@ class Factory:
             except Exception as e: self.log(-1, "erro", f"telegram: {e!r}")
         except Exception as e: self.log(-1, "erro", f"exportar: {e!r}")
 
+    def ea_zip(self, rid):
+        """monta o zip para baixar: EA .mq5 + FactoryCore.mqh + json do robo (aprovado ou candidato)"""
+        import io, zipfile, export_mq5
+        with self.lock: r = next((x for x in list(self.hall) + list(self.cands) if x["rid"] == rid), None)
+        if not r: return None, None
+        aprov = "meta" in r
+        desc = (r["name"] + " | " + (r["verdict"] if aprov else "NAO APROVADO: parou em " + r["stopped"]))[:150]
+        for sub in ("Experts", "Include"): os.makedirs(os.path.join(export_mq5.MT5, sub), exist_ok=True)
+        nm = export_mq5.gen(r["spec"], rid, desc); mq5 = open(os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), "rb").read()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("Experts/" + nm + ".mq5", mq5); z.writestr("Include/FactoryCore.mqh", export_mq5.CORE.encode("utf-8-sig"))
+            z.writestr(nm + ".json", json.dumps(r, ensure_ascii=False, indent=1, default=str))
+            z.writestr("LEIA-ME.txt", ("ROBO APROVADO em todos os testes da fabrica." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + r["stopped"] + " (" + r["why"] + ").") +
+                       "\nCopie Experts/ para MQL5/Experts e Include/ para MQL5/Include, compile no MetaEditor e teste no Strategy Tester (ticks reais) e em conta DEMO. Nenhum resultado garante lucro.\n")
+        return nm, buf.getvalue()
+
     def run_eval(self, spec, seed):
         for k in range(4):
             try: return self.pool.submit(eval_task, spec, seed, dict(CFG)).result()
@@ -899,5 +924,5 @@ class Factory:
     def snapshot(self, since=0):
         lv = self.learn_view()
         with self.lock:
-            return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], events=[e for e in self.events if e["id"] > since], last=self.eid,
+            return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], cands=[{k: v for k, v in c.items() if k != "spec"} for c in sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-40:][::-1]], events=[e for e in self.events if e["id"] > since], last=self.eid,
                         cfg=dict(CFG), procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))

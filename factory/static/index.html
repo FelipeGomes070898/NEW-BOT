@@ -43,7 +43,7 @@ button,input{pointer-events:auto}
    <span class="warn">velocidade</span>
    <button class="btn" onclick="setp(8)">lenta</button><button class="btn on" id="b6" onclick="setp(3)">normal</button><button class="btn" onclick="setp(0.6)">rápida</button><button class="btn" onclick="setp(0)">turbo</button>
    <button class="btn" onclick="pause()" id="bp">⏸ pausar</button>
-   <span class="warn">parar após</span><input type="number" value="1" min="0" style="width:44px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px" onchange="fetch('/api/set?target='+this.value)"><span class="warn">robô(s) na meta · meta US$/dia</span><input id="md" type="number" value="50" style="width:62px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px" onchange="fetch('/api/set?min_daily='+this.value)">
+   <span class="warn">parar após</span><input type="number" value="1" min="0" style="width:44px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px" onchange="fetch('/api/set?target='+this.value)"><span class="warn">robô(s) na meta · meta US$/dia</span><input id="md" type="number" value="30" style="width:62px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px" onchange="fetch('/api/set?min_daily='+this.value)">
   </div>
  </div>
  <div class="left">
@@ -53,7 +53,8 @@ button,input{pointer-events:auto}
  </div>
  <div></div>
  <div class="right">
-  <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>🏆 Robustos / na meta <span class="warn">(salvos em factory/aprovados + EA no MT5)</span></h2><div class="hall" id="hall"><span class="warn">nenhum ainda…</span></div></div>
+  <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>🏆 Aprovados <span class="warn">(salvos em factory/aprovados + EA no MT5)</span></h2><div class="hall" id="hall"><span class="warn">nenhum ainda…</span></div></div>
+  <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>🎯 Quase lá <span class="warn">(passaram treino e validação, mas pararam antes da meta final · NÃO aprovados · os mais avançados primeiro)</span></h2><div class="hall" id="cands"><span class="warn">nenhum ainda…</span></div></div>
  </div>
  <div class="bot">
   <div class="g"><h2>Feed ao vivo</h2><div class="log" id="log"></div></div>
@@ -140,7 +141,8 @@ function applyState(st){
    const col=s.state==='done'?(s.verdict.startsWith('descartado')?0xef4444:0xfbbf24):(s.stages&&s.stages.length&&s.stages[s.stages.length-1].ok?0x34d399:0x38bdf8);w.aura.material.color.setHex(col)}});
  if(selected!==null)showSel(selected);
  const lg=document.getElementById('log');if(st.events.length){const atBottom=true;st.events.forEach(e=>{const p=document.createElement('p');p.className='k-'+e.kind;p.textContent=`[${e.t}] ${e.slot>=0?'M'+(e.slot+1)+' ':''}${e.text}`;lg.appendChild(p)});while(lg.children.length>140)lg.removeChild(lg.firstChild);if(atBottom)lg.scrollTop=lg.scrollHeight;last=st.last}
- const h=document.getElementById('hall');if(st.hall.length)h.innerHTML=st.hall.slice().reverse().map(r=>`<div><b>#${r.rid}</b> ${r.name}<br>${r.verdict} · US$${r.daily}/dia · conta US$${r.final}</div>`).join('');
+ const h=document.getElementById('hall');if(st.hall.length)h.innerHTML=st.hall.slice().reverse().map(r=>`<div><b>#${r.rid}</b> ${r.name}<br>${r.verdict} · US$${r.daily}/dia · conta US$${r.final}<br><a href="/api/ea?rid=${r.rid}" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
+ const cd=document.getElementById('cands');if(st.cands&&st.cands.length)cd.innerHTML=st.cands.map(r=>`<div><b>#${r.rid}</b> ${r.name}<br><span class="warn">parou em <b style="color:#f87171">${r.stopped}</b>: ${r.why||''}</span><br>${r.daily!=null?'US$'+r.daily+'/dia (simulado) · ':''}<a href="/api/ea?rid=${r.rid}" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
  drawBig(st);
  if(st.learn){const L=st.learn;const mx=Math.max(0.05,...L.hours.map(v=>v===null?0:Math.abs(v)));document.getElementById('learn').innerHTML='<div style="display:flex;gap:2px;align-items:flex-end;height:42px">'+L.hours.map((v,i)=>`<div title="${i}h: ${v===null?'—':v+'R'}" style="flex:1;height:${v===null?2:Math.max(3,Math.abs(v)/mx*40)}px;background:${v===null?'#334155':v>=0?'#34d399':'#f87171'}"></div>`).join('')+'</div><div style="display:flex;justify-content:space-between;font-size:9px"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div>'+(L.fam.length?'<br>melhores famílias: '+L.fam.map(f=>`${f[0]} (${f[1]}R)`).join(' · '):'')}
 }
@@ -163,8 +165,8 @@ function animate(){requestAnimationFrame(animate);controls.update();const t=Date
  renderer.render(scene,camera)}
 
 const CFGF=[["h","Recursos"],["cores","Núcleos em uso","sel"],["target","Parar após N robôs na meta",0,1000,1],["evolve","Chance de evoluir um robô bom (0 a 1)",0,1,0.05],["learn_p","Chance de usar o aprendizado (0 a 1)",0,1,0.05],
-["h","Meta e conta"],["min_daily","Meta US$/dia",0,10000,1],["min_save_daily","Mínimo US$/dia para salvar",0,10000,0.5],["bank","Banca do filtro Conta (US$)",10,1000000,10],["max_save_dd","Queda máxima para salvar (%)",1,100,1],["max_dd","Queda máxima na conta (%)",1,100,1],
-["h","Qualidade mínima"],["q_pf","Fator de lucro mínimo",0.5,5,0.05],["q_sharpe","Sharpe mínimo",-1,5,0.1],["q_trades","Operações mínimas",10,5000,10],["q_months","Meses positivos mínimos (0 a 1)",0,1,0.05],["q_folds","Janelas positivas mínimas (0 a 5)",0,5,1],
+["h","Meta e conta"],["min_daily","Meta US$/dia",0,10000,1],["min_save_daily","Mínimo US$/dia para salvar",0,10000,0.5],["bank","Banca (US$)",10,1000000,10],["max_save_dd","Queda máxima para salvar (%)",1,100,1],["max_dd","Queda máxima na conta (%)",1,100,1],
+["h","Qualidade mínima"],["q_pf","Fator de lucro mínimo",0.5,5,0.05],["q_sharpe","Sharpe mínimo",-1,5,0.1],["q_trades","Operações mínimas",10,5000,10],["q_months","Meses positivos mínimos (0,70 = 70%)",0,1,0.05],["q_folds","Janelas positivas mínimas (0 a 5)",0,5,1],
 ["h","Validação"],["min_pf","Fator de lucro mínimo na validação",0.5,5,0.05],["min_oos_is","Razão OOS/IS mínima",0,2,0.05]];
 const inS='width:90px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px;text-align:right';
 function cfgVal(k){if(!state)return '';if(k==='cores')return state.procs;if(k==='target')return state.target;if(k==='evolve')return state.evolve;if(k==='learn_p')return state.learn_p;return state.cfg[k]}

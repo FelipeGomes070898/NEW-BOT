@@ -48,3 +48,12 @@ Crie `factory/telegram.json`: `{"token": "SEU_TOKEN", "chat_id": "ID_DO_GRUPO", 
 - Correlação entre robôs: não salva quem repete a curva diária (correlação acima de 0,85) de um robô salvo melhor.
 
 Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e conciliação operação a operação com o Strategy Tester.
+
+## Baixar robôs pelo painel
+
+- **🏆 Aprovados** e **🎯 Quase lá** têm o link **⬇ baixar EA (.mq5)**: baixa um zip com `Experts/Fab_N.mq5`, `Include/FactoryCore.mqh`, o `.json` e um `LEIA-ME.txt`.
+- **Quase lá** lista robôs que passaram treino e validação e pararam antes da meta final, os mais avançados primeiro. Eles NÃO foram aprovados: o `LEIA-ME.txt` do zip diz em qual etapa pararam. A lista guarda os 300 mais recentes e some quando a fábrica reinicia.
+
+## Padrões atuais
+
+Meta US$ 30/dia, banca US$ 1.000 e pelo menos 70% dos meses positivos. Tudo muda em **⚙ configurações**.

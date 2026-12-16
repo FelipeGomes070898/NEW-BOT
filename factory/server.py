@@ -39,6 +39,11 @@ class H(BaseHTTPRequestHandler):
             if ck.get("fab") != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path in ("/", "/index.html"): return self.send(200, open(os.path.join(HERE, "static", "index.html"), "rb").read(), "text/html")
         if u.path == "/api/state": return self.send(200, json.dumps(F.snapshot(int(q.get("since", ["0"])[0])), default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+        if u.path == "/api/ea":
+            try: nm, z = F.ea_zip(int(q.get("rid", ["0"])[0]))
+            except Exception as e: return self.send(500, json.dumps({"erro": repr(e)}))
+            if not z: return self.send(404, '{"erro":"robo nao encontrado (a lista guarda so os mais recentes)"}')
+            self.send_response(200); self.send_header("Content-Type", "application/zip"); self.send_header("Content-Disposition", f'attachment; filename="{nm}.zip"'); self.send_header("Content-Length", str(len(z))); self.end_headers(); self.wfile.write(z); return
         if u.path == "/api/set":
             if "pace" in q: F.pace = max(0.0, float(q["pace"][0]))
             if "paused" in q: F.paused = q["paused"][0] == "1"
@@ -48,6 +53,7 @@ class H(BaseHTTPRequestHandler):
                 if k in q:
                     try: engine.CFG[k] = min(hi, max(lo, float(q[k][0])))
                     except ValueError: pass
+            if "bank" in q: engine.CFG["banks"] = [engine.CFG["bank"]]      # a banca do painel vale para o teste todo
             if "learn_p" in q: F.learn_p = min(1.0, max(0.0, float(q["learn_p"][0])))
             if "target" in q: F.target_meta = int(q["target"][0])
             if "evolve" in q: F.evolve = min(1.0, max(0.0, float(q["evolve"][0])))
