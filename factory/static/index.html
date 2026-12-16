@@ -39,6 +39,7 @@ button,input{pointer-events:auto}
   <div class="kpi"><b id="k-rob">0</b><span>passaram robustez</span></div>
   <div class="kpi"><b id="k-meta" style="color:#fbbf24">0</b><span>bateram a meta</span></div>
   <div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+   <button class="btn" onclick="toggleCfg()" id="bcfg">⚙ configurações</button>
    <span class="warn">velocidade</span>
    <button class="btn" onclick="setp(8)">lenta</button><button class="btn on" id="b6" onclick="setp(3)">normal</button><button class="btn" onclick="setp(0.6)">rápida</button><button class="btn" onclick="setp(0)">turbo</button>
    <button class="btn" onclick="pause()" id="bp">⏸ pausar</button>
@@ -58,6 +59,11 @@ button,input{pointer-events:auto}
   <div class="g"><h2>Feed ao vivo</h2><div class="log" id="log"></div></div>
   <div class="g"><h2>Como ler</h2><div class="warn">Cada mesa = 1 robô sendo testado. 🔵 testando · 🟢 passou nesta etapa · 🔴 descartado · 🟡 robusto. A tela mostra a conta de US$100 (curva de capital). Etapas: TREINO → VALIDAÇÃO → CONTA (banca US$100, testa lotes 0,01–0,5; zerou = descarta, dobrou = aprimora) → ROBUSTEZ (spread +50%, vizinhança, Monte Carlo, walk-forward, teste inédito) → META diária. Resultado é simulação em velas M5, não ticks reais.</div></div>
  </div>
+</div>
+<div id="cfgp" style="display:none;position:fixed;top:70px;right:12px;width:360px;max-height:calc(100vh - 90px);overflow:auto;z-index:50;background:#0b1224;border:1px solid #334155;border-radius:10px;padding:12px 14px;box-shadow:0 8px 30px #000a;font:13px sans-serif;color:#e2e8f0">
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>⚙ Configurações</b><button class="btn" onclick="toggleCfg()">fechar</button></div>
+ <div class="warn" style="margin-bottom:8px">Valem para os próximos robôs testados. Cada campo salva ao sair dele.</div>
+ <div id="cfgf"></div>
 </div>
 <div id="tip"></div>
 <script>
@@ -155,5 +161,21 @@ function animate(){requestAnimationFrame(animate);controls.update();const t=Date
  W.forEach(w=>{w.av.position.x+=(w.tx-w.av.position.x)*.08;w.av.position.z+=(w.tz-w.av.position.z)*.08;w.aura.position.y=2.75+Math.sin(t+w.i)*.06;
   if(w.sit){w.armL.position.y=1.1+Math.sin(t*3+w.i)*.03;w.armR.position.y=1.1+Math.cos(t*3+w.i)*.03}});
  renderer.render(scene,camera)}
+
+const CFGF=[["h","Recursos"],["cores","Núcleos em uso","sel"],["target","Parar após N robôs na meta",0,1000,1],["evolve","Chance de evoluir um robô bom (0 a 1)",0,1,0.05],["learn_p","Chance de usar o aprendizado (0 a 1)",0,1,0.05],
+["h","Meta e conta"],["min_daily","Meta US$/dia",0,10000,1],["min_save_daily","Mínimo US$/dia para salvar",0,10000,0.5],["bank","Banca do filtro Conta (US$)",10,1000000,10],["max_save_dd","Queda máxima para salvar (%)",1,100,1],["max_dd","Queda máxima na conta (%)",1,100,1],
+["h","Qualidade mínima"],["q_pf","Fator de lucro mínimo",0.5,5,0.05],["q_sharpe","Sharpe mínimo",-1,5,0.1],["q_trades","Operações mínimas",10,5000,10],["q_months","Meses positivos mínimos (0 a 1)",0,1,0.05],["q_folds","Janelas positivas mínimas (0 a 5)",0,5,1],
+["h","Validação"],["min_pf","Fator de lucro mínimo na validação",0.5,5,0.05],["min_oos_is","Razão OOS/IS mínima",0,2,0.05]];
+const inS='width:90px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px;text-align:right';
+function cfgVal(k){if(!state)return '';if(k==='cores')return state.procs;if(k==='target')return state.target;if(k==='evolve')return state.evolve;if(k==='learn_p')return state.learn_p;return state.cfg[k]}
+function buildCfg(){const el=document.getElementById('cfgf');if(!state)return;let h='';
+ for(const f of CFGF){if(f[0]==='h'){h+=`<div style="margin:10px 0 4px;color:#38bdf8;font-weight:bold">${f[1]}</div>`;continue}
+  const [k,lb,a,b,st]=f;let inp;
+  if(a==='sel'){const n=state.max_cores||1;inp=`<select id="cf_${k}" style="${inS}" onchange="saveCfg('${k}',this.value)">`+Array.from({length:n},(_,i)=>`<option value="${i+1}"${i+1===state.procs?' selected':''}>${i+1}</option>`).join('')+`</select>`}
+  else inp=`<input id="cf_${k}" type="number" min="${a}" max="${b}" step="${st}" value="${cfgVal(k)}" style="${inS}" onchange="saveCfg('${k}',this.value)">`;
+  h+=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:3px 0"><label for="cf_${k}">${lb}</label>${inp}</div>`}
+ h+=`<div class="warn" style="margin-top:10px">Este computador tem ${state.max_cores} núcleo(s). Mais núcleos = mais robôs por minuto, mas o Colab pode ficar lento se usar todos.</div>`;el.innerHTML=h}
+function saveCfg(k,v){if(v===''||isNaN(+v))return;fetch('/api/set?'+k+'='+encodeURIComponent(v))}
+function toggleCfg(){const p=document.getElementById('cfgp');const open=p.style.display==='none';p.style.display=open?'block':'none';if(open)buildCfg()}
 window.onload=init;
 </script></body></html>

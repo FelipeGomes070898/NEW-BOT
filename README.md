@@ -25,6 +25,10 @@ Sistema completo + dados reais de backtest. Tudo fica neste repositório do GitH
 3. Opcional, para o Telegram: Secrets `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`.
 4. Ambiente de execução → Executar tudo.
 
+## Configurações no painel
+
+O botão **⚙ configurações** do painel muda, com a fábrica rodando: núcleos em uso, meta US$/dia, parar após N robôs, evolução e aprendizado, banca, queda máxima e as qualidades mínimas (fator de lucro, Sharpe, operações, meses e janelas positivas, OOS/IS). Vale para os próximos robôs testados.
+
 ## Telegram (Windows)
 
 Crie `factory/telegram.json`: `{"token": "SEU_TOKEN", "chat_id": "ID_DO_GRUPO", "digest_minutes": 60}`. O arquivo é ignorado pelo git. Nunca o compartilhe.

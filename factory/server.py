@@ -13,12 +13,16 @@ CORES = max(1, min(int(_arg("--cores", os.environ.get("FAB_CORES", "2"))), os.cp
 HOST = _arg("--host", os.environ.get("FAB_HOST", "127.0.0.1"))
 TOKEN = os.environ.get("FAB_TOKEN", "")      # se definido, o painel exige ?k=TOKEN (depois guarda em cookie): protege o painel quando exposto por tunel
 try:
-    if hasattr(os, "sched_setaffinity"): os.sched_setaffinity(0, set(sorted(os.sched_getaffinity(0))[:CORES])); print("afinidade ok:", CORES, "nucleos")      # Linux/Colab
+    if hasattr(os, "sched_setaffinity"): print("afinidade livre:", len(os.sched_getaffinity(0)), "nucleos (a quantidade em uso muda no painel)")      # Linux/Colab
     else:
         import ctypes; k32 = ctypes.windll.kernel32; k32.GetCurrentProcess.restype = ctypes.c_void_p; k32.SetProcessAffinityMask.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-        print('afinidade', 'ok' if k32.SetProcessAffinityMask(k32.GetCurrentProcess(), (1 << CORES) - 1) else 'FALHOU', CORES, "nucleos")   # processos filhos herdam
+        print('afinidade', 'ok' if k32.SetProcessAffinityMask(k32.GetCurrentProcess(), (1 << (os.cpu_count() or 1)) - 1) else 'FALHOU', CORES, "nucleos")   # processos filhos herdam
 except Exception as e: print("afinidade nao aplicada:", e)
-F = engine.Factory(10, procs=CORES)
+NCPU = os.cpu_count() or 1
+F = engine.Factory(max(10, NCPU), procs=CORES)
+
+WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_folds=(0, 5),
+          min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1))
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -38,10 +42,15 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/set":
             if "pace" in q: F.pace = max(0.0, float(q["pace"][0]))
             if "paused" in q: F.paused = q["paused"][0] == "1"
-            if "min_daily" in q: engine.CFG["min_daily"] = float(q["min_daily"][0])
             if "start" in q: engine.CFG["start"] = float(q["start"][0])
+            if "cores" in q: F.set_procs(int(float(q["cores"][0])))
+            for k, (lo, hi) in WL.items():      # configuracoes editaveis no painel (so as listadas, com limites)
+                if k in q:
+                    try: engine.CFG[k] = min(hi, max(lo, float(q[k][0])))
+                    except ValueError: pass
+            if "learn_p" in q: F.learn_p = min(1.0, max(0.0, float(q["learn_p"][0])))
             if "target" in q: F.target_meta = int(q["target"][0])
-            if "evolve" in q: F.evolve = float(q["evolve"][0])
+            if "evolve" in q: F.evolve = min(1.0, max(0.0, float(q["evolve"][0])))
             return self.send(200, "{}")
         self.send(404, "{}")
 

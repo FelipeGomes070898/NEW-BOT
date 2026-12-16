@@ -722,11 +722,13 @@ def bank_table(spec, lo, hi):
 
 # ------------------------------------------------------------------ fabrica (threads + estado)
 def _init_proc(): data()
-def eval_task(spec, seed): return evaluate(spec, random.Random(seed))
+def eval_task(spec, seed, cfg=None):
+    if cfg: CFG.update(cfg)      # cada processo tem a sua copia de CFG: leva as configuracoes do painel junto com a tarefa
+    return evaluate(spec, random.Random(seed))
 
 class Factory:
     def __init__(self, workers=10, procs=0):
-        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
+        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
@@ -796,7 +798,7 @@ class Factory:
             elif self.counts["gerados"] > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
             else: spec = rand_spec(rng); origem = "aleatório"
             if True:
-                try: stages, final, verdict = self.pool.submit(eval_task, spec, rng.randrange(1 << 30)).result() if self.pool else evaluate(spec, rng)
+                try: stages, final, verdict = self.run_eval(spec, rng.randrange(1 << 30)) if self.pool else evaluate(spec, rng)
                 except Exception as e: self.log(slot, "erro", f"{e!r}"); continue
             t0s = stages[0][3]; self.learn_update(spec, t0s)
             tks = [x for x in stages if x[0] == "TICKS REAIS"]
@@ -869,6 +871,24 @@ class Factory:
             except Exception as e: self.log(-1, "erro", f"telegram: {e!r}")
         except Exception as e: self.log(-1, "erro", f"exportar: {e!r}")
 
+    def run_eval(self, spec, seed):
+        for k in range(4):
+            try: return self.pool.submit(eval_task, spec, seed, dict(CFG)).result()
+            except RuntimeError:      # pool trocado/encerrado enquanto submetia (mudanca de nucleos): tenta no pool novo
+                if k == 3: raise
+                time.sleep(0.3)
+
+    def set_procs(self, n):
+        """muda a quantidade de nucleos em uso com a fabrica rodando: cria o pool novo e deixa o antigo terminar o que ja pegou"""
+        n = max(1, min(int(n), os.cpu_count() or 1))
+        with self.plock:
+            if n == self.procs and self.pool: return n
+            from concurrent.futures import ProcessPoolExecutor
+            old = self.pool; self.pool = ProcessPoolExecutor(max_workers=n, initializer=_init_proc); self.procs = n
+        if old: threading.Thread(target=lambda: old.shutdown(wait=True), daemon=True).start()
+        self.log(-1, "veredito", f"núcleos em uso: {n}")
+        return n
+
     def start(self):
         data()
         if self.procs > 0:
@@ -880,4 +900,4 @@ class Factory:
         lv = self.learn_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
