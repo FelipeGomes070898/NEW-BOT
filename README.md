@@ -1,43 +1,40 @@
-FABRICA DE ROBOS XAUUSD (ouro) - sistema completo + dados de backtest
-=====================================================================
+# XAU QUANT AI ENGINE
 
-O QUE TEM NESTE ZIP
-  factory/            o sistema (motor, painel web, teste em ticks, qualidade, exportador MQL5, Telegram)
-  XAUUSD_M1.csv       velas de 1 minuto do ouro (HFM, jul/2022 a dez/2026) - dados reais, base dos testes
-  ticks_1s.npz        ticks reais de compra/venda da HFM (16/11 a 10/12/2026) em barras de 1 segundo
-  iniciar_windows.bat abre o sistema no Windows
-  Fabrica_de_Robos_Colab.ipynb   para rodar no Google Colab (clona este repositorio)
+Motor de pesquisa quantitativa para gerar, testar e validar robôs MT5 (XAUUSD) com dados reais, rodando no Google Colab.
 
-COMO USAR NO PC (Windows)
-  1. Instale o Python 3.10+ e rode:  pip install numpy pandas
-  2. Extraia este zip numa pasta (mantenha factory/ e os dois arquivos de dados lado a lado)
-  3. De dois cliques em iniciar_windows.bat   (ou:  cd factory  e  python server.py 8765 --cores 2)
-  4. Abra http://localhost:8765
-  Para escolher a quantidade de nucleos:  python server.py 8765 --cores 4
+**Armazenamento: GitHub.** Este repositório substitui o Google Drive: código, configuração, relatórios e checkpoints ficam aqui.
 
-COMO USAR NO GOOGLE COLAB (sem Drive)
-  1. Abra Fabrica_de_Robos_Colab.ipynb no Colab (ele baixa o sistema e os dados deste repositorio do GitHub)
-  2. Escolha os nucleos na celula 1 e use Ambiente de execucao > Executar tudo
+## Regras do projeto
 
-TELEGRAM (opcional)
-  No PC: crie factory/telegram.json assim:   {"token": "SEU_TOKEN_DO_BOTFATHER", "chat_id": "ID_DO_GRUPO", "digest_minutes": 60}
-  No Colab: guarde TELEGRAM_BOT_TOKEN e TELEGRAM_CHAT_ID em Secrets (o notebook cria o arquivo na hora).
-  Esse arquivo esta no .gitignore: nunca compartilhe nem suba o token para o GitHub.
+- Nunca inventar ticks, fabricar candles ou aprovar robôs com resultados simulados como se fossem reais.
+- Candles M1 não viram ticks fictícios. Sem ticks no período, o teste é identificado como teste de candles.
+- A IA propõe hipóteses; a aprovação é feita por regras estatísticas independentes.
 
-OS ROBOS GERADOS
-  Ficam em factory/aprovados/ (.json). No Windows o sistema tambem exporta o .mq5 para a pasta Experts do MT5
-  (ajuste o caminho em factory/export_mq5.py, variavel MT5, ou defina FAB_MT5). Os robos so rodam em conta DEMO.
+## Estrutura
 
-AVISOS HONESTOS
-  - A simulacao usa velas de 1 min; no MT5 real com ticks ela superestimou o lucro em ~5x. Por isso o sistema aplica
-    desconto (lucro x0,25, queda x2,5), exige PF>=1,3, Sharpe>=1, meses/janelas positivos e lucro nos ticks reais.
-  - Nenhum resultado e garantia de lucro. Valide todo robo no Strategy Tester do MT5 (ticks reais) e em demo.
+```
+00_CONFIG/            configurações (settings, risco, mercado)
+01_DATA/              RAW_TICKS, RAW_CANDLES, PROCESSED, DATA_VALIDATION
+02_AI_ENGINE/         geração, análise e evolução de estratégias
+03_PARALLEL_ENGINE/   CPU manager, worker pool, scheduler
+04_BACKTEST/          motor de ticks, simulador de execução, custos
+05_VALIDATION/        walk-forward, Monte Carlo, robustez
+06_RANKING/           score e ranking
+07_MQL5/              EA_GENERATOR e APPROVED_EAS
+08_REPORTS/           performance e rejected_strategies
+XAU_QUANT_AI_COLAB.ipynb
+```
 
-TESTES NOVOS (inspirados no StrategyQuant)
-  Periodos: TREINO 07/2022-07/2024, VALIDACAO ate 07/2025, TESTE ate 05/2026, HOLDOUT 05/2026-15/11/2026 e TICKS REAIS 16/11-10/12/2026.
-  HOLDOUT = periodo final intocado: nenhuma metrica de desenvolvimento (robustez, qualidade, ranking, lote, aprendizado) enxerga esses meses. So finalistas
-  (que ja passaram em tudo) chegam a ele, e o painel mostra quantos robos o "viram". A margem sobe com o preco do ouro, entao o lote e reduzido se preciso.
-  Validacao: razao OOS/IS (desempenho na validacao / no treino) deve ser >= 0.25.
-  Robustez: alem do Monte Carlo antigo, agora ha "sem 5% maiores ganhos", "10% das operacoes omitidas" e "ordem embaralhada: lucro >= drawdown";
-  e walk-forward COM reotimizacao do alvo/stop (a cada 6 meses escolhe o melhor nos 12 meses anteriores e testa nos 6 seguintes).
-  Correlacao: um robo aprovado cuja curva diaria acompanha (corr > 0.85) um salvo que rende igual ou mais nao e salvo.
+## Como usar no Colab
+
+1. Abra `XAU_QUANT_AI_COLAB.ipynb` pelo GitHub (Arquivo → Abrir notebook → GitHub → `FelipeGomes070898/NEW-BOT`).
+2. Execute as células. O notebook clona este repositório e mede os núcleos disponíveis.
+3. Para salvar checkpoints e relatórios de volta no GitHub, crie nos Secrets do Colab a chave `GITHUB_TOKEN` (token com permissão de escrita só neste repositório).
+
+## Dados grandes
+
+O GitHub recusa arquivos acima de 100 MB. Dados de ticks em Parquet devem usar Git LFS ou ser particionados por mês em arquivos menores.
+
+## Segredos
+
+Tokens (Telegram, GitHub) ficam nos Secrets do Colab ou em arquivos ignorados pelo `.gitignore`. Nunca no repositório.
