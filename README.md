@@ -57,3 +57,8 @@ Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e con
 ## Padrões atuais
 
 Meta US$ 30/dia, banca US$ 1.000 e pelo menos 70% dos meses positivos. Tudo muda em **⚙ configurações**.
+
+## Funil atual (ordem, do mais barato ao mais caro)
+
+Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → Holdout → Meta.
+Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantados porque são baratos e reprovam quase tudo; isso deixou a busca cerca de 6 vezes mais rápida (medido em 2 núcleos).

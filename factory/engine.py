@@ -497,6 +497,11 @@ def evaluate_grid(spec, rng, improve=True):
     v = stats(grid_R(grid_run(spec, *d.bounds["VALID"]))); ok = v["n"] >= CFG["min_n_valid"] // 2 and v["R"] > 0 and v["PF"] >= CFG["min_pf"] and v["R"] >= CFG["min_oos_is"] * t["R"]
     st.append(("VALIDAÇÃO", ok, f"{v['n']} cestas | {v['R']:+.3f}R | PF {v['PF']:.2f} | OOS/IS {v['R'] / t['R']:.2f} (mín {CFG['min_oos_is']})", v))
     if not ok: return st, spec, "descartado: validação"
+    gs_ = grid_run(spec, *d.bounds["TREINO"], stress=CFG["exec_stress"]) if "grid" in spec else None; ts_ = None if gs_ is not None else sequential(trades(spec, *d.bounds["TREINO"], stress=CFG["exec_stress"]))
+    cs = stats(grid_R(gs_)) if gs_ is not None else (stats(ts_[:, 1]) if len(ts_) else stats(np.array([]))); t["Rs"] = cs["R"]      # custos reais pesados, SO no treino (validacao e teste continuam inéditos para a geracao): quem nao lucra aqui nao segue
+    ok = cs["R"] > 0
+    st.append(("CUSTO REAL", ok, f"treino com custos {CFG['exec_stress']:g}x: {cs['n']} operações | {cs['R']:+.3f}R | PF {cs['PF']:.2f}", cs))
+    if not ok: return st, spec, "descartado: não aguenta custos reais"
     bank0 = CFG["bank"]; acc = best_lot(spec, *d.tv, bank0); lot = acc["lot"]; ok = (not acc["ruined"]) and acc["final"] > bank0
     st.append(("CONTA", ok, f"banca US${bank0:.0f} · lote {lot} · final US${acc['final']} | {acc['trades']} cestas | DD {acc['maxdd']}% | pior flutuante US${acc['worst_float']} | dobrou: {acc['doubled'] or 'não'}", acc))
     if not ok: return st, spec, f"descartado: zerou a conta de US${bank0:.0f}" if acc["ruined"] else "descartado: conta sem lucro"
@@ -511,6 +516,9 @@ def evaluate_grid(spec, rng, improve=True):
             if not a2["ruined"] and a2["final"] >= acc["final"] * 0.9: spec, acc, lot = best, a2, a2["lot"]
             else: steps = 0
         st.append(("APRIMORAR", steps > 0, f"{steps} melhorias | US${acc['final']}" if steps else "sem melhoria", acc))
+    q_ok, q = quality_gate(spec)
+    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
+    if not q_ok: return st, spec, "descartado: qualidade (custos reais)"
     checks = []; s1 = grid_tv(spec, stress=0.5); checks.append(("spread +50%", s1["R"] > 0, f"{s1['R']:+.3f}R"))
     good = sum(1 for _ in range(8) if grid_tv(mutate(spec, rng))["R"] > 0); checks.append(("vizinhança", good >= 5, f"{good}/8 vizinhas positivas"))
     tr = grid_run(spec, *d.tv); pn = np.array([x[1] for x in tr]) if tr else np.array([0.0]); rs = np.random.default_rng(1)
@@ -528,8 +536,7 @@ def evaluate_grid(spec, rng, improve=True):
     if not ok: return st, spec, "descartado: falhou na robustez"
     tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
     accT = account(spec, *d.bounds["TESTE"], bestb["bank"], bestb["lot"]); vale = bool(bestb["daily"] * hc >= CFG["min_save_daily"] and not accT["ruined"] and accT["final"] > 1.05 * bestb["bank"] and accT["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["dstat"]["pos"] > 1.5 * bestb["dstat"]["neg"])
-    q_ok, q = quality_gate(spec); vale = vale and q_ok; ok = ok and q_ok
-    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
+    vale = vale and q_ok; ok = ok and q_ok
     tk_ok, tk, tbar = tick_gate(spec); vale = vale and tk_ok; ok = ok and tk_ok and vale
     st.append(("TICKS REAIS", tk_ok, f"{tk['n']} cestas nos ticks reais (16/11-10/12): {tk['pnl']:+.1f} US$ (velas deram {tbar:+.1f}) | pior flutuante US${tk['worst']}" if tbar is not None else f"{tk['n']} trades nos ticks reais: {tk['pnl']:+.1f} US$ | pior flutuante US${tk['worst']}", dict(tk)))
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
@@ -596,6 +603,11 @@ def evaluate(spec, rng, improve=True):
     ok = v["n"] >= CFG["min_n_valid"] and v["R"] > 0 and v["PF"] >= CFG["min_pf"] and v["R"] >= CFG["min_oos_is"] * t["R"]
     st.append(("VALIDAÇÃO", ok, f"{v['n']} trades | {v['R']:+.3f}R | PF {v['PF']:.2f} | OOS/IS {v['R'] / t['R']:.2f} (mín {CFG['min_oos_is']})", v))
     if not ok: return st, spec, "descartado: validação"
+    gs_ = grid_run(spec, *d.bounds["TREINO"], stress=CFG["exec_stress"]) if "grid" in spec else None; ts_ = None if gs_ is not None else sequential(trades(spec, *d.bounds["TREINO"], stress=CFG["exec_stress"]))
+    cs = stats(grid_R(gs_)) if gs_ is not None else (stats(ts_[:, 1]) if len(ts_) else stats(np.array([]))); t["Rs"] = cs["R"]      # custos reais pesados, SO no treino (validacao e teste continuam inéditos para a geracao): quem nao lucra aqui nao segue
+    ok = cs["R"] > 0
+    st.append(("CUSTO REAL", ok, f"treino com custos {CFG['exec_stress']:g}x: {cs['n']} operações | {cs['R']:+.3f}R | PF {cs['PF']:.2f}", cs))
+    if not ok: return st, spec, "descartado: não aguenta custos reais"
     bank0 = CFG["bank"]; acc = best_lot(spec, *d.tv, bank0); lot = acc["lot"]
     ok = (not acc["ruined"]) and acc["final"] > bank0
     st.append(("CONTA", ok, f"banca US${bank0:.0f} · lote {lot} · final US${acc['final']} | {acc['trades']} trades | DD {acc['maxdd']}% | dobrou: {acc['doubled'] or 'não'}", acc))
@@ -612,6 +624,9 @@ def evaluate(spec, rng, improve=True):
             if not a2["ruined"] and a2["final"] >= acc["final"] * 0.9: spec, acc, lot = best, a2, a2["lot"]
             else: steps = 0
         st.append(("APRIMORAR", steps > 0, f"{steps} melhorias | novo: {spec_name(spec)} | US${acc['final']}" if steps else "sem melhoria", acc))
+    q_ok, q = quality_gate(spec)
+    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
+    if not q_ok: return st, spec, "descartado: qualidade (custos reais)"
     # robustez
     checks = []
     s1 = tv_stats(spec, stress=0.5); checks.append(("spread +50%", s1["R"] > 0, f"{s1['R']:+.3f}R"))
@@ -630,8 +645,7 @@ def evaluate(spec, rng, improve=True):
     if not ok: return st, spec, "descartado: falhou na robustez"
     tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
     accT = account(spec, *d.bounds["TESTE"], bestb["bank"], bestb["lot"]); vale = bool(bestb["daily"] * hc >= CFG["min_save_daily"] and not accT["ruined"] and accT["final"] > 1.05 * bestb["bank"] and accT["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["dstat"]["pos"] > 1.5 * bestb["dstat"]["neg"])
-    q_ok, q = quality_gate(spec); vale = vale and q_ok; ok = ok and q_ok
-    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
+    vale = vale and q_ok; ok = ok and q_ok
     tk_ok, tk, tbar = tick_gate(spec); vale = vale and tk_ok; ok = ok and tk_ok and vale
     st.append(("TICKS REAIS", tk_ok, f"{tk['n']} cestas nos ticks reais (16/11-10/12): {tk['pnl']:+.1f} US$ (velas deram {tbar:+.1f}) | pior flutuante US${tk['worst']}" if tbar is not None else f"{tk['n']} trades nos ticks reais: {tk['pnl']:+.1f} US$ | pior flutuante US${tk['worst']}", dict(tk)))
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
@@ -822,13 +836,13 @@ class Factory:
                 self.log(slot, "ok" if ok else "falha", f"#{rid} {nm}: {txt}"); self.wait(pace * 0.2)
             S.update(state="done", verdict=verdict, spec=final, name=spec_name(final))
             if not (verdict.startswith("APROVADO") or "vale usar" in verdict):      # candidatos: passaram da conta mas pararam antes da meta final (nao aprovados)
-                okn = [x[0] for x in stages if x[1]]
-                if "TREINO" in okn and "VALIDAÇÃO" in okn:
-                    bad = next((x for x in stages if not x[1]), None); ex = next((x[3] for x in reversed(stages) if isinstance(x[3], dict) and "daily" in x[3]), {}); cx = next((x[3] for x in stages if x[0] == "CONTA"), {})
+                okn = [x[0] for x in stages if x[1] and x[0] != "APRIMORAR"]
+                if "CUSTO REAL" in okn:
+                    bad = next((x for x in stages if not x[1] and x[0] != "APRIMORAR"), None); ex = next((x[3] for x in reversed(stages) if isinstance(x[3], dict) and "daily" in x[3]), {}); cx = next((x[3] for x in stages if x[0] == "CONTA"), {})
                     cs = dict(final) if isinstance(final, dict) else dict(spec)
                     if cx.get("lot") and not cs.get("lot"): cs["lot"] = cx["lot"]
                     cr = dict(rid=rid, name=spec_name(final), spec=cs, passed=okn, stopped=(bad[0] if bad else "?"), why=(bad[2][:160] if bad else ""), verdict=verdict[:200], daily=ex.get("daily"), final=ex.get("final"), t=time.strftime("%H:%M:%S"))
-                    with self.lock: self.cands.append(cr); self.cands = self.cands[-300:]
+                    with self.lock: self.cands.append(cr); self.cands = sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-300:]
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
                 rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
