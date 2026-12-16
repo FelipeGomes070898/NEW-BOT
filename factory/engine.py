@@ -746,7 +746,7 @@ def spec_key(spec):
 
 class Factory:
     def __init__(self, workers=10, procs=0):
-        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
+        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.newk = []; self.chunk = 0; self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
@@ -820,7 +820,7 @@ class Factory:
                 tries += 1
                 with self.lock: self.counts["repetidos"] += 1
                 spec = mutate(rng.choice(self.elite)[1], rng) if (origem == "evolução" and self.elite) else (self.learned_spec(rng) if origem == "aprendizado" else rand_spec(rng)); k = spec_key(spec)
-            self.seen.add(k)
+            with self.lock: self.seen.add(k); self.newk.append(k)
             if True:
                 try: stages, final, verdict = self.run_eval(spec, rng.randrange(1 << 30)) if self.pool else evaluate(spec, rng)
                 except Exception as e: self.log(slot, "erro", f"{e!r}"); continue
@@ -931,16 +931,19 @@ class Factory:
                 if len(h) == 12:
                     try: self.seen.add(int(h, 16)); n += 1
                     except ValueError: pass
-        self.seen_loaded = n
+        for f_ in sorted(glob.glob(os.path.join(d, "chaves_*.bin"))):     # TODAS as estrategias ja geradas (blocos de 8 bytes, nunca reescritos)
+            try: self.seen.update(int(x) for x in np.fromfile(f_, dtype="<u8"))
+            except Exception as e: print("bloco ilegivel:", f_, repr(e))
+        self.seen_loaded = len(self.seen)
         fs = sorted(glob.glob(os.path.join(d, "aprendizado_*.json")))
         if fs:
             try:
                 j = json.load(open(fs[-1], encoding="utf-8"))
                 for nm in ("fam", "filt", "tp", "sl", "grid"): self.L[nm] = {k: list(v) for k, v in j["L"].get(nm, [])}
                 self.hs = np.array(j["hs"], dtype=float); self.hc = np.array(j["hc"], dtype=float); self.elite = [(float(a), b) for a, b in j["elite"]]; self.carried = int(j.get("gerados", 0))
-                print(f"memória: {n} robôs testados e aprendizado de {self.carried} robôs carregados de {os.path.basename(fs[-1])}")
+                print(f"memória: {len(self.seen)} estratégias já geradas e aprendizado de {self.carried} robôs carregados de {os.path.basename(fs[-1])}")
             except Exception as e: print("memória de aprendizado ilegível, começando do zero:", repr(e))
-        else: print(f"memória: {n} robôs testados carregados (sem aprendizado salvo ainda)")
+        else: print(f"memória: {len(self.seen)} estratégias já geradas carregadas (sem aprendizado salvo ainda)")
 
     def save_memory(self):
         d = self.mem_dir
@@ -948,6 +951,9 @@ class Factory:
         os.makedirs(d, exist_ok=True)
         with self.lock:
             pend = self.pend; self.pend = []; L = {nm: [[k, list(v)] for k, v in self.L[nm].items()] for nm in self.L}; hs = self.hs.tolist(); hc = self.hc.tolist(); elite = [[sc, sp] for sc, sp in self.elite]; g = self.counts["gerados"] + self.carried
+        with self.lock: nk = self.newk; self.newk = []
+        if nk:
+            self.chunk += 1; np.array(nk, dtype="<u8").tofile(os.path.join(d, f"chaves_{self.sess}_{self.chunk:04d}.bin"))
         if pend:
             with open(os.path.join(d, f"vistos_{self.sess}.txt"), "a", encoding="utf-8") as fh: fh.write("\n".join(pend) + "\n")
         fin = os.path.join(d, f"aprendizado_{self.sess}.json"); tmp = fin + ".tmp"
