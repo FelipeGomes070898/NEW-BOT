@@ -728,7 +728,7 @@ def eval_task(spec, seed, cfg=None):
 
 class Factory:
     def __init__(self, workers=10, procs=0):
-        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
+        self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
@@ -897,11 +897,15 @@ class Factory:
         return nm, buf.getvalue()
 
     def run_eval(self, spec, seed):
-        for k in range(4):
-            try: return self.pool.submit(eval_task, spec, seed, dict(CFG)).result()
-            except RuntimeError:      # pool trocado/encerrado enquanto submetia (mudanca de nucleos): tenta no pool novo
-                if k == 3: raise
-                time.sleep(0.3)
+        with self.lock: self.inflight += 1
+        try:
+            for k in range(4):
+                try: return self.pool.submit(eval_task, spec, seed, dict(CFG)).result()
+                except RuntimeError:      # pool trocado/encerrado enquanto submetia (mudanca de nucleos): tenta no pool novo
+                    if k == 3: raise
+                    time.sleep(0.3)
+        finally:
+            with self.lock: self.inflight -= 1
 
     def set_procs(self, n):
         """muda a quantidade de nucleos em uso com a fabrica rodando: cria o pool novo e deixa o antigo terminar o que ja pegou"""
@@ -916,13 +920,20 @@ class Factory:
 
     def start(self):
         data()
+        try: import psutil; psutil.cpu_percent(percpu=True)      # primeira leitura serve so de referencia
+        except Exception: pass
         if self.procs > 0:
             from concurrent.futures import ProcessPoolExecutor
             self.pool = ProcessPoolExecutor(max_workers=self.procs, initializer=_init_proc)
         for i in range(self.workers): t = threading.Thread(target=self.worker, args=(i,), daemon=True); t.start(); self.threads.append(t)
 
+    def cpu_view(self):
+        try:
+            import psutil; per = psutil.cpu_percent(percpu=True); return dict(pct=round(sum(per) / max(len(per), 1)), per=[round(x) for x in per])
+        except Exception: return dict(pct=None, per=[])
+
     def snapshot(self, since=0):
-        lv = self.learn_view()
+        lv = self.learn_view(); cpu = self.cpu_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], cands=[{k: v for k, v in c.items() if k != "spec"} for c in sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-40:][::-1]], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), cpu=cpu, inflight=self.inflight, procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))

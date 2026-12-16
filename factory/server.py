@@ -1,5 +1,6 @@
 """Servidor local: painel web em tempo real. Uso: python server.py [porta]   ->  http://localhost:8765"""
 import json, sys, os, threading
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"): os.environ.setdefault(_v, "1")      # 1 thread por processo: evita varios processos brigando pelos mesmos nucleos
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 import engine

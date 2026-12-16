@@ -36,6 +36,7 @@ button,input{pointer-events:auto}
   <div><h1>FÁBRICA DE ROBÔS · XAUUSD M5</h1><span class="warn">dados reais HFM (MT5) · bancas US$100 a 1.000 · lotes 0,01 a 0,50 (testa todos e escolhe o melhor)</span></div>
   <div class="kpi"><b id="k-ger">0</b><span>robôs gerados</span></div>
   <div class="kpi"><b id="k-rate">0</b><span>por minuto</span></div>
+  <div class="kpi"><b id="k-cpu" style="color:#a78bfa">–</b><span id="k-cpul">CPU em uso</span></div>
   <div class="kpi"><b id="k-rob">0</b><span>passaram robustez</span></div>
   <div class="kpi"><b id="k-meta" style="color:#fbbf24">0</b><span>bateram a meta</span></div>
   <div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -133,7 +134,7 @@ function draw(w,s){
 }
 function applyState(st){
  state=st;const c=st.counts;
- document.getElementById('k-ger').textContent=c.gerados;document.getElementById('k-rate').textContent=st.rate;document.getElementById('k-rob').textContent=c.robustos;document.getElementById('k-meta').textContent=c.meta;
+ document.getElementById('k-ger').textContent=c.gerados;document.getElementById('k-rate').textContent=st.rate;if(st.cpu&&st.cpu.pct!=null){document.getElementById('k-cpu').textContent=st.cpu.pct+'%';document.getElementById('k-cpul').textContent='CPU · '+Math.min(st.inflight,st.procs)+' de '+st.procs+' núcleos ocupados';document.getElementById('k-cpu').title=st.cpu.per.map((x,i)=>'núcleo '+(i+1)+': '+x+'%').join('\n')}document.getElementById('k-rob').textContent=c.robustos;document.getElementById('k-meta').textContent=c.meta;
  const fun=[['Gerados',c.gerados],['Treino ✔',c.treino],['Validação ✔',c.valid],['Conta ✔',c.conta],['Dobrou a banca',c.dobrou],['Aprimorados',c.aprimorados],['Robustez ✔',c.robustos],['Holdout ✔ (de '+(c.holdout_vistos||0)+' vistos)',c.holdout||0],['Meta diária ✔',c.meta]];const mx=Math.max(c.gerados,1);
  document.getElementById('fun').innerHTML=fun.map(([n,v])=>`<div class="fr"><span>${n}</span><div class="bar"><i style="width:${Math.max(v/mx*100,v?1.5:0)}%"></i></div><em>${v}</em></div>`).join('');
  st.slots.forEach((s,i)=>{const w=W[i];if(!w)return;const key=s.rid+'|'+(s.stages?s.stages.length:0)+'|'+s.state;
