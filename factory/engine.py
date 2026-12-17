@@ -864,6 +864,11 @@ class Factory:
                     if cx.get("lot") and not cs.get("lot"): cs["lot"] = cx["lot"]
                     cr = dict(rid=rid, name=spec_name(final), spec=cs, passed=okn, stopped=(bad[0] if bad else "?"), why=(bad[2][:160] if bad else ""), verdict=verdict[:200], daily=ex.get("daily"), final=ex.get("final"), t=time.strftime("%H:%M:%S"))
                     with self.lock: self.cands.append(cr); self.cands = sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-300:]
+                    if "HOLDOUT" in okn:      # passou no holdout (periodo final intocado) mas nao fechou a meta/ nao foi salvo: manda para o Telegram mesmo assim
+                        try:
+                            import telegram_notify; cr["tipo"] = "🟠 PASSOU NO HOLDOUT (abaixo da meta, não aprovado)"; nm_, zb_ = self.zip_of(cr)
+                            telegram_notify.robot(cr, None, zip_data=(nm_, zb_), log=lambda m: self.log(-1, "veredito", m))
+                        except Exception as e: self.log(-1, "erro", f"telegram holdout: {e!r}")
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
                 rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
