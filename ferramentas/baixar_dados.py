@@ -9,7 +9,13 @@ try:
     from tqdm.auto import tqdm
 except Exception:
     tqdm = None
-STAT = {"bytes": 0, "horas": 0}       # contadores de download (para a barra de progresso)
+STAT = {"bytes": 0, "horas": 0, "ultimo_erro": "-"}
+HDR = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36", "Accept": "*/*"}
+import threading
+_tl = threading.local()
+def sess():
+    if not hasattr(_tl, "s"): _tl.s = requests.Session(); _tl.s.headers.update(HDR)
+    return _tl.s       # contadores de download (para a barra de progresso)
 
 DIV = {"USDJPY": 1000, "EURJPY": 1000, "GBPJPY": 1000, "AUDJPY": 1000, "CADJPY": 1000, "CHFJPY": 1000, "NZDJPY": 1000}      # demais forex: 5 casas
 FOREX_OK = {"EURUSD", "GBPUSD", "USDJPY", "USDCAD", "AUDUSD", "NZDUSD", "USDCHF", "GBPJPY", "EURJPY", "AUDJPY", "EURGBP", "CADJPY", "CHFJPY", "NZDJPY"}
@@ -47,14 +53,15 @@ def day_task(args):
     for h in range(24):
         t = dt.datetime(day.year, day.month, day.day, h, tzinfo=dt.timezone.utc)
         raw = None
-        for tent in range(4):
+        for tent in range(7):
             try:
-                r = requests.get(hour_url(sym, t), timeout=30)
+                r = sess().get(hour_url(sym, t), timeout=40)
                 if r.status_code == 200: raw = r.content; STAT["bytes"] += len(raw); STAT["horas"] += 1
-                elif r.status_code in (404, 403): raw = b""
-                else: raise RuntimeError(r.status_code)
+                elif r.status_code in (404, 403): raw = b""          # hora sem cotacao (fim de semana/feriado)
+                else:
+                    STAT["ultimo_erro"] = f"HTTP {r.status_code}"; time.sleep(min(30, 2 ** tent) * (3 if r.status_code == 429 else 1)); continue      # limite de pedidos: espera e tenta de novo
                 break
-            except Exception: time.sleep(1 + tent)
+            except Exception as e: STAT["ultimo_erro"] = type(e).__name__; time.sleep(min(20, 1 + 2 * tent))
         else: return "ERRO"
         p = parse_bi5(raw, t.timestamp(), div)
         if p: T.append(p[0]); B.append(p[1]); A.append(p[2])
@@ -65,7 +72,7 @@ def day_task(args):
     if day < dt.date.today(): pickle.dump(out, open(f, "wb"))     # dia fechado: guarda (retomavel)
     return out
 
-def baixar_forex(sym, anos, saida, tz, ticks_dias, threads, log=print):
+def baixar_forex(sym, anos, saida, tz, ticks_dias, threads=10, log=print):
     div = DIV.get(sym, 100000); cache = os.path.join(saida, "cache", sym); os.makedirs(cache, exist_ok=True)
     hoje = dt.date.today() - dt.timedelta(days=1); ini = hoje - dt.timedelta(days=int(365 * anos))
     dias = [ini + dt.timedelta(days=i) for i in range((hoje - ini).days + 1) if (ini + dt.timedelta(days=i)).weekday() != 5]      # sabado nao tem cotacao
@@ -78,7 +85,7 @@ def baixar_forex(sym, anos, saida, tz, ticks_dias, threads, log=print):
             if r == "ERRO": falhas += 1
             elif r[0] is not None:
                 m1.append(r[0]); t1.append(r[1]) if r[1] is not None else None
-            if barra: barra.update(1); barra.set_postfix(baixado=f"{STAT['bytes'] / 1e6:.0f} MB", horas=STAT["horas"], velas=sum(len(x) for x in m1), erros=falhas)
+            if barra: barra.update(1); barra.set_postfix(baixado=f"{STAT['bytes'] / 1e6:.0f} MB", horas=STAT["horas"], velas=sum(len(x) for x in m1), erros=falhas, ultimo_erro=STAT["ultimo_erro"])
             elif i % 50 == 0 or i == len(tasks): log(f"  {sym}: {i}/{len(tasks)} dias ({(time.time() - t0) / 60:.1f} min) {STAT['bytes'] / 1e6:.0f} MB")
     if barra: barra.close()
     if not m1: raise SystemExit(f"{sym}: nenhum dado recebido (fonte bloqueada ou simbolo errado)")
@@ -112,7 +119,7 @@ def baixar_btc(anos, saida, spread_pts, log=print):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("simbolos", nargs="+"); ap.add_argument("--anos", type=float, default=2); ap.add_argument("--saida", default="dados_pares")
-    ap.add_argument("--fuso", default=TZ_BROKER); ap.add_argument("--ticks-dias", type=int, default=25); ap.add_argument("--threads", type=int, default=32); ap.add_argument("--spread-btc", type=int, default=1000)
+    ap.add_argument("--fuso", default=TZ_BROKER); ap.add_argument("--ticks-dias", type=int, default=25); ap.add_argument("--threads", type=int, default=10); ap.add_argument("--spread-btc", type=int, default=1000)
     a = ap.parse_args(); os.makedirs(a.saida, exist_ok=True)
     for s in [x.upper() for x in a.simbolos]:
         if s == "BTCUSD": baixar_btc(a.anos, a.saida, a.spread_btc)
