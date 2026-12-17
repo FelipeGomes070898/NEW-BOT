@@ -131,6 +131,45 @@ def baixar_btc(anos, saida, spread_pts, log=print):
     out = pd.DataFrame({"datetime": pd.to_datetime(d.t, unit="s").dt.strftime("%Y.%m.%d %H:%M"), "open": d.open, "high": d.high, "low": d.low, "close": d.close, "tickvol": d.n, "spread": spread_pts})
     fp = os.path.join(saida, "BTCUSD_M1.csv"); out.to_csv(fp, index=False); log(f"BTCUSD: {len(out)} velas M1 (hora UTC, spread FIXO de {spread_pts} pontos = suposicao) -> {fp}")
 
+# ---------------------------------------------------------------- HistData.com (alternativa quando a Dukascopy nao responde): velas M1 gratis, sem spread nem volume
+SPREAD_PTS = {"EURUSD": 12, "GBPUSD": 15, "USDJPY": 14, "USDCAD": 18, "AUDUSD": 14, "NZDUSD": 18, "USDCHF": 16, "GBPJPY": 28, "EURJPY": 22, "AUDJPY": 25, "EURGBP": 16, "CADJPY": 28, "CHFJPY": 28, "NZDJPY": 30}
+
+def histdata_zip(sym, ano, mes, log=print):
+    pair = sym.lower(); page = f"https://www.histdata.com/download-free-forex-historical-data/?/ascii/1-minute-bar-quotes/{pair}/{ano}" + (f"/{mes}" if mes else "")
+    r = sess().get(page, timeout=40)
+    import re
+    m = re.search(r'id="tk"\s+value="([^"]+)"', r.text) or re.search(r'name="tk"[^>]*value="([^"]+)"', r.text)
+    if not m: return None, f"HTTP {r.status_code}: formulario com token nao encontrado na pagina"
+    dm = f"{ano}{mes:02d}" if mes else str(ano)
+    p = sess().post("https://www.histdata.com/get.php", data={"tk": m.group(1), "date": str(ano), "datemonth": dm, "platform": "ASCII", "timeframe": "M1", "fxpair": sym.upper()}, headers={"Referer": page}, timeout=120)
+    if p.status_code != 200 or not p.content[:2] == b"PK": return None, f"HTTP {p.status_code}, {len(p.content)} bytes, nao e zip"
+    return p.content, "ok"
+
+def parse_histdata(zbytes, tz):
+    z = zipfile.ZipFile(io.BytesIO(zbytes)); nome = [n for n in z.namelist() if n.lower().endswith(".csv")][0]
+    d = pd.read_csv(io.BytesIO(z.read(nome)), sep=";", header=None, names=["t", "open", "high", "low", "close", "v"])
+    ts = pd.to_datetime(d.t, format="%Y%m%d %H%M%S").astype("int64").values // 10**9 + 5 * 3600      # HistData = EST fixo (UTC-5, sem horario de verao) -> UTC
+    d["t"] = utc_to_broker(ts.astype(np.float64), tz).astype(np.int64); return d
+
+def baixar_forex_histdata(sym, anos, saida, tz=TZ_BROKER, log=print):
+    hoje = dt.date.today(); anos_l = list(range(hoje.year - int(np.ceil(anos)), hoje.year + 1)); partes = []
+    tarefas = [(a, None) for a in anos_l[:-1]] + [(hoje.year, m) for m in range(1, hoje.month)]
+    barra = tqdm(total=len(tarefas), desc=sym + " (HistData)", unit="arq", dynamic_ncols=True) if tqdm else None
+    for a, m in tarefas:
+        try: z, info = histdata_zip(sym, a, m)
+        except Exception as e: z, info = None, f"{type(e).__name__}: {str(e)[:100]}"
+        if z is None: log(f"  {sym} {a}{'-%02d' % m if m else ''}: {info}")
+        else:
+            try: partes.append(parse_histdata(z, tz)); STAT["bytes"] += len(z)
+            except Exception as e: log(f"  {sym} {a}: zip ilegivel {e!r}"[:160])
+        if barra: barra.update(1); barra.set_postfix(baixado=f"{STAT['bytes'] / 1e6:.0f} MB", velas=sum(len(p) for p in partes))
+        time.sleep(1.5)      # educado com o servidor
+    if barra: barra.close()
+    if not partes: raise SystemExit(f"{sym}: HistData nao entregou nenhum arquivo")
+    d = pd.concat(partes).drop_duplicates("t").sort_values("t"); cut = d.t.iloc[-1] - int(anos * 365 * 86400); d = d[d.t >= cut]
+    out = pd.DataFrame({"datetime": pd.to_datetime(d.t, unit="s").dt.strftime("%Y.%m.%d %H:%M"), "open": d.open, "high": d.high, "low": d.low, "close": d.close, "tickvol": 1, "spread": SPREAD_PTS.get(sym, 20)})
+    fp = os.path.join(saida, f"{sym}_M1.csv"); out.to_csv(fp, index=False, float_format="%.5f"); log(f"{sym}: {len(out)} velas M1 (HistData; spread FIXO de {SPREAD_PTS.get(sym, 20)} pontos = suposicao; sem ticks) -> {fp}")
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("simbolos", nargs="+"); ap.add_argument("--anos", type=float, default=2); ap.add_argument("--saida", default="dados_pares")
     ap.add_argument("--fuso", default=TZ_BROKER); ap.add_argument("--ticks-dias", type=int, default=25); ap.add_argument("--threads", type=int, default=10); ap.add_argument("--spread-btc", type=int, default=1000)
