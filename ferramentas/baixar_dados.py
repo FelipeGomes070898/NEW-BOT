@@ -53,9 +53,9 @@ def day_task(args):
     for h in range(24):
         t = dt.datetime(day.year, day.month, day.day, h, tzinfo=dt.timezone.utc)
         raw = None
-        for tent in range(7):
+        for tent in range(5):
             try:
-                r = sess().get(hour_url(sym, t), timeout=40)
+                r = sess().get(hour_url(sym, t), timeout=20)
                 if r.status_code == 200: raw = r.content; STAT["bytes"] += len(raw); STAT["horas"] += 1
                 elif r.status_code in (404, 403): raw = b""          # hora sem cotacao (fim de semana/feriado)
                 else:
@@ -71,6 +71,20 @@ def day_task(args):
         out = (bars(Tb, B, A, div, 60), bars(Tb, B, A, div, 1) if want_1s else None)
     if day < dt.date.today(): pickle.dump(out, open(f, "wb"))     # dia fechado: guarda (retomavel)
     return out
+
+def testar_fonte(log=print):
+    """pede UMA hora de EURUSD e mostra o resultado exato (status, bytes, tempo). Devolve True se a fonte responde."""
+    d = dt.datetime.now(dt.timezone.utc).replace(minute=0, second=0, microsecond=0) - dt.timedelta(days=7)
+    while d.weekday() >= 5: d -= dt.timedelta(days=1)
+    d = d.replace(hour=10); u = hour_url("EURUSD", d); t0 = time.time()
+    try:
+        r = sess().get(u, timeout=20); dtm = time.time() - t0
+        log(f"teste Dukascopy: HTTP {r.status_code} | {len(r.content)} bytes | {dtm:.1f} s | {u}")
+        if r.status_code == 200 and len(r.content) > 100:
+            p = parse_bi5(r.content, d.timestamp(), 1e5); log(f"  leitura ok: {0 if p is None else len(p[0])} ticks na hora de teste"); return True
+        log("  a fonte respondeu, mas sem dados utilizaveis. Inicio da resposta:", r.text[:160].replace("\n", " ")); return False
+    except Exception as e:
+        log(f"teste Dukascopy FALHOU em {time.time() - t0:.1f} s: {type(e).__name__}: {str(e)[:200]}"); return False
 
 def baixar_forex(sym, anos, saida, tz, ticks_dias, threads=10, log=print):
     div = DIV.get(sym, 100000); cache = os.path.join(saida, "cache", sym); os.makedirs(cache, exist_ok=True)
