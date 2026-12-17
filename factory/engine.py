@@ -835,6 +835,7 @@ class Factory:
                 with self.lock: self.pend.append(f"{k:012x} {verdict[:60]}")
             tks = [x for x in stages if x[0] == "TICKS REAIS"]
             if tks: self.learn_ticks(spec, tks[0][1])
+            etp = [[x[0], bool(x[1]), str(x[2])[:260]] for x in stages]
             qs = next((x[3] for x in stages if x[0] == "QUALIDADE" and isinstance(x[3], dict) and "dpos" in x[3]), None); dpos_r = qs["dpos"] if qs else None
             if qs and qs.get("pf", 0) >= 1.0 and qs.get("n", 0) >= 150:
                 with self.lock: self.elite_d.append((qs["dpos"], spec)); self.elite_d = sorted(self.elite_d, key=lambda x: -x[0])[:40]
@@ -862,7 +863,7 @@ class Factory:
                     bad = next((x for x in stages if not x[1] and x[0] != "APRIMORAR"), None); ex = next((x[3] for x in reversed(stages) if isinstance(x[3], dict) and "daily" in x[3]), {}); cx = next((x[3] for x in stages if x[0] == "CONTA"), {})
                     cs = dict(final) if isinstance(final, dict) else dict(spec)
                     if cx.get("lot") and not cs.get("lot"): cs["lot"] = cx["lot"]
-                    cr = dict(rid=rid, name=spec_name(final), spec=cs, passed=okn, stopped=(bad[0] if bad else "?"), why=(bad[2][:160] if bad else ""), verdict=verdict[:200], daily=ex.get("daily"), final=ex.get("final"), t=time.strftime("%H:%M:%S"))
+                    cr = dict(etapas=etp, banca=CFG["bank"], rid=rid, name=spec_name(final), spec=cs, passed=okn, stopped=(bad[0] if bad else "?"), why=(bad[2][:160] if bad else ""), verdict=verdict[:200], daily=ex.get("daily"), final=ex.get("final"), t=time.strftime("%H:%M:%S"))
                     with self.lock: self.cands.append(cr); self.cands = sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-300:]
             if any(x[0] == "HOLDOUT" and x[1] for x in stages):      # lista propria: tudo que passou no HOLDOUT (aprovado ou nao), com menu de download no painel
                 try:
@@ -870,14 +871,16 @@ class Factory:
                     exh = next((x[3] for x in reversed(stages) if isinstance(x[3], dict) and "daily" in x[3]), {}); csh = dict(final) if isinstance(final, dict) else dict(spec)
                     if lot_ and not csh.get("lot"): csh["lot"] = lot_
                     apr = verdict.startswith("APROVADO") or "vale usar" in verdict
-                    hr = dict(rid=rid, name=spec_name(final), spec=csh, passed=okh, stopped=(badh[0] if badh else "—"), why=(badh[2][:160] if badh else "passou em tudo"), verdict=verdict[:200], daily=exh.get("daily"), final=exh.get("final"), dpos=dpos_r, aprovado=apr, sessao=self.sess, t=time.strftime("%d/%m %H:%M"))
+                    hr = dict(etapas=etp, banca=CFG["bank"], rid=rid, name=spec_name(final), spec=csh, passed=okh, stopped=(badh[0] if badh else "—"), why=(badh[2][:160] if badh else "passou em tudo"), verdict=verdict[:200], daily=exh.get("daily"), final=exh.get("final"), dpos=dpos_r, aprovado=apr, sessao=self.sess, t=time.strftime("%d/%m %H:%M"))
                     with self.lock: self.holdok.append(hr); self.holdok = self.holdok[-300:]
+                    try: dh = os.path.join(HERE, "aprovados", "holdout"); os.makedirs(dh, exist_ok=True); nz, bz = self.zip_of(hr); open(os.path.join(dh, f"holdout_{self.sess}_{rid}.zip"), "wb").write(bz)
+                    except Exception as e: self.log(-1, "erro", f"zip holdout: {e!r}")
                     self.log(-1, "veredito", f"#{rid} PASSOU NO HOLDOUT (parou em: {hr['stopped']}). Está no menu 'Passaram no HOLDOUT' do painel.")
                     if not apr:
                         import telegram_notify; hr2 = dict(hr, tipo="🟠 PASSOU NO HOLDOUT (abaixo da meta, não aprovado)"); telegram_notify.robot(hr2, None, zip_data=self.zip_of(hr2), log=lambda m: self.log(-1, "veredito", m))
                 except Exception as e: self.log(-1, "erro", f"holdout lista: {e!r}")
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
-                rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
+                rec = dict(etapas=etp, banca=CFG["bank"], rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
                 if dpos_r is not None: rec["dpos"] = dpos_r
                 self.save(rec)
@@ -926,6 +929,9 @@ class Factory:
             import export_mq5; open(os.path.join(export_mq5.MT5, "Include", "FactoryCore.mqh"), "w", encoding="utf-8-sig").write(export_mq5.CORE)
             nm = export_mq5.gen(rec["spec"], rec["rid"], rec["name"] + " | " + rec["verdict"]); self.log(-1, "veredito", f"salvo em factory/aprovados e exportado como EA {nm}.mq5 (pasta Experts do MT5)")
             try:
+                nz, bz = self.zip_of(rec); open(os.path.join(d, f"{'META' if rec['meta'] else 'robusto'}_{rec['rid']}.zip"), "wb").write(bz)
+            except Exception as e: self.log(-1, "erro", f"zip: {e!r}")
+            try:
                 import telegram_notify; telegram_notify.robot(rec, os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), zip_data=self.zip_of(rec), log=lambda m: self.log(-1, "veredito", m))
             except Exception as e: self.log(-1, "erro", f"telegram: {e!r}")
         except Exception as e: self.log(-1, "erro", f"exportar: {e!r}")
@@ -938,17 +944,38 @@ class Factory:
         return self.zip_of(r)
 
     def zip_of(self, r):
-        import io, zipfile, export_mq5
-        rid = r["rid"]; aprov = "meta" in r
-        desc = (r["name"] + " | " + (r["verdict"] if aprov else "NAO APROVADO: parou em " + r["stopped"]))[:150]
+        """pacote completo do robo: EA + Include + arquivo .set (parametros) + RELATORIO (ganho %, etapas, timeframe) + json"""
+        import io, zipfile, re, export_mq5
+        rid = r["rid"]; aprov = "meta" in r or bool(r.get("aprovado"))
+        desc = (r["name"] + " | " + (r["verdict"] if aprov else "NAO APROVADO: parou em " + str(r.get("stopped"))))[:150]
         for sub in ("Experts", "Include"): os.makedirs(os.path.join(export_mq5.MT5, sub), exist_ok=True)
         nm = export_mq5.gen(r["spec"], rid, desc); mq5 = open(os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), "rb").read()
+        txt = mq5.decode("utf-8", "ignore")
+        inputs = re.findall(r"input\s+(?:double|int|long|bool|string)\s+(\w+)\s*=\s*([^;]+?)\s*;", txt)       # parametros reais do EA, na ordem
+        conj = "; Preset do robo " + nm + " (" + r["name"][:90] + ")\n; Simbolo: XAUUSD | Timeframe: M5 (use o grafico M5)\n; MT5: no Testador de Estrategias/ no grafico -> Entradas -> Carregar (botao direito) -> este arquivo\n" + "\n".join(f"{k}={v.split('//')[0].strip()}" for k, v in inputs) + "\n"
+        banca = float(r.get("banca") or CFG.get("bank", 1000)); dia = r.get("daily"); fin = r.get("final"); dp = r.get("dpos")
+        pct_dia = (dia / banca * 100) if isinstance(dia, (int, float)) else None
+        L = [f"RELATORIO DO ROBO {nm}", "=" * 60, f"Nome: {r['name']}", f"Veredito: {r.get('verdict', '')}", "Situação: " + ("APROVADO" if aprov else f"NÃO APROVADO — parou em {r.get('stopped')} ({r.get('why', '')})"), "",
+             "SIMBOLO / TIMEFRAME", "  XAUUSD (ouro) | M5 | conta DEMO recomendada | fuso: horário do servidor da corretora (HFM)", "",
+             "GANHO (estimativa CONSERVADORA: lucro x0,25 e queda x2,5 em relação à simulação em velas)",
+             f"  Banca usada no teste: US${banca:.0f} | lote: {r.get('lot') or r['spec'].get('lot', '?')}",
+             f"  Ganho estimado por dia: " + (f"US${dia} = {pct_dia:.2f}% ao dia da banca" if pct_dia is not None else "n/d") + (f" (≈ {pct_dia * 21:.1f}% ao mês de 21 dias úteis, sem juros compostos)" if pct_dia is not None else ""),
+             f"  Conta final simulada: US${fin}" if fin is not None else "  Conta final simulada: n/d",
+             f"  Dias positivos no mês (média, custo 5x): {dp * 100:.0f}%" if isinstance(dp, (int, float)) else "  Dias positivos no mês: n/d"]
+        tab = r.get("tabela") or {}
+        if tab: L += ["", "TABELA POR BANCA (lote, US$/dia, conta final, queda máx %)"] + [f"  banca US${b}: {v}" for b, v in tab.items()]
+        L += ["", "ETAPAS DA FABRICA (✔ passou / ✘ reprovou) e o que cada uma mediu"] + [f"  {'✔' if e[1] else '✘'} {e[0]}: {e[2]}" for e in (r.get("etapas") or [])]
+        if not r.get("etapas"): L.append("  (detalhes por etapa indisponíveis para este robô; veja o .json)")
+        L += ["", "CRITÉRIOS USADOS NESTA FÁBRICA", "  " + ", ".join(f"{k}={CFG[k]}" for k in ("min_daily", "q_pf", "q_sharpe", "q_trades", "q_months", "q_days", "q_folds", "min_pf", "min_oos_is", "exec_stress", "haircut") if k in CFG),
+              "", "PARAMETROS DO EA (também no arquivo " + nm + ".set)"] + [f"  {k} = {v.split('//')[0].strip()}" for k, v in inputs]
+        L += ["", "COMO USAR", "  1) Copie Experts/ para MQL5/Experts e Include/ para MQL5/Include; compile no MetaEditor.", "  2) Abra um gráfico XAUUSD M5 em conta DEMO e arraste o EA. Em Entradas, 'Carregar' e escolha o arquivo .set.",
+              "  3) Teste antes no Testador de Estratégias com 'cada tick baseado em ticks reais'. Nenhum resultado garante lucro; o MT5 pode divergir da simulação."]
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("Experts/" + nm + ".mq5", mq5); z.writestr("Include/FactoryCore.mqh", export_mq5.CORE.encode("utf-8-sig"))
-            z.writestr(nm + ".json", json.dumps(r, ensure_ascii=False, indent=1, default=str))
-            z.writestr("LEIA-ME.txt", ("ROBO APROVADO em todos os testes da fabrica." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + r["stopped"] + " (" + r["why"] + ").") +
-                       "\nCopie Experts/ para MQL5/Experts e Include/ para MQL5/Include, compile no MetaEditor e teste no Strategy Tester (ticks reais) e em conta DEMO. Nenhum resultado garante lucro.\n")
+            z.writestr(nm + ".set", conj.encode("utf-16")); z.writestr(nm + "_utf8.set", conj.encode("utf-8"))
+            z.writestr("RELATORIO.txt", "\n".join(L).encode("utf-8-sig")); z.writestr(nm + ".json", json.dumps(r, ensure_ascii=False, indent=1, default=str))
+            z.writestr("LEIA-ME.txt", ("ROBO APROVADO em todos os testes da fabrica." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + str(r.get("stopped")) + " (" + str(r.get("why")) + ").") + "\nVeja RELATORIO.txt (ganho %, etapas, timeframe) e " + nm + ".set (parametros para carregar no MT5).\n")
         return nm, buf.getvalue()
 
     def load_memory(self, d):
