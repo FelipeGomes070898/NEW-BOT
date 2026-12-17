@@ -517,7 +517,7 @@ def evaluate_grid(spec, rng, improve=True):
             else: steps = 0
         st.append(("APRIMORAR", steps > 0, f"{steps} melhorias | US${acc['final']}" if steps else "sem melhoria", acc))
     q_ok, q = quality_gate(spec)
-    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
+    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, dias+ no mês ≥{int(CFG['q_days'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
     if not q_ok: return st, spec, "descartado: qualidade (custos reais)"
     checks = []; s1 = grid_tv(spec, stress=0.5); checks.append(("spread +50%", s1["R"] > 0, f"{s1['R']:+.3f}R"))
     good = sum(1 for _ in range(8) if grid_tv(mutate(spec, rng))["R"] > 0); checks.append(("vizinhança", good >= 5, f"{good}/8 vizinhas positivas"))
@@ -588,7 +588,7 @@ def holdout_gate(spec, bank, lot):
     a["txt"] = f"período final intocado {d.idx[lo].date()} a {d.idx[hi - 1].date()}: banca US${bank:.0f} · lote {a['lot']} (escolhido {lot}) → US${a['final']} | {a['trades']} ops | DD {a['maxdd']}%"; return ok, a
 
 # ------------------------------------------------------------------ funil
-CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.70, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=1000.0, banks=[1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=30.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
+CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.70, q_days=0.30, q_step=0.10, q_auto=1, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=1000.0, banks=[1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=30.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
 
 def evaluate(spec, rng, improve=True):
     """devolve lista de etapas [(nome, ok, texto, extra)], spec final e veredito"""
@@ -625,7 +625,7 @@ def evaluate(spec, rng, improve=True):
             else: steps = 0
         st.append(("APRIMORAR", steps > 0, f"{steps} melhorias | novo: {spec_name(spec)} | US${acc['final']}" if steps else "sem melhoria", acc))
     q_ok, q = quality_gate(spec)
-    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
+    st.append(("QUALIDADE", q_ok, q["txt"] + f" (exigido: ≥{CFG['q_trades']} ops, PF≥{CFG['q_pf']}, Sharpe≥{CFG['q_sharpe']}, meses+≥{int(CFG['q_months'] * 100)}%, dias+ no mês ≥{int(CFG['q_days'] * 100)}%, {CFG['q_folds']}/5 janelas+)", q))
     if not q_ok: return st, spec, "descartado: qualidade (custos reais)"
     # robustez
     checks = []
@@ -748,7 +748,7 @@ class Factory:
     def __init__(self, workers=10, procs=0):
         self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.newk = []; self.chunk = 0; self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
-        self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
+        self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.elite_d = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
     def learn_update(self, spec, t0):
         """aprende com o TREINO de cada robo (mesmo os que falharam): media de R por familia, filtro, alvo, stop, grid e por HORA do dia"""
@@ -812,6 +812,7 @@ class Factory:
             while self.paused and not self.stop: time.sleep(0.2)
             with self.lock: self.rid += 1; rid = self.rid
             if self.queue: spec = self.queue.pop(0); origem = "LLM"
+            elif self.elite_d and rng.random() < self.evolve * 0.6: spec = mutate(rng.choice(self.elite_d[:15])[1], rng); origem = "evolução por dias+"      # busca melhorar o % de dias positivos a partir dos melhores
             elif self.elite and rng.random() < self.evolve: spec = mutate(rng.choice(self.elite)[1], rng); origem = "evolução"
             elif (self.counts["gerados"] + self.carried) > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
             else: spec = rand_spec(rng); origem = "aleatório"
@@ -819,7 +820,8 @@ class Factory:
             while k in self.seen and tries < 30:      # memoria: nao testa de novo o que ja foi testado (nesta sessao ou nas anteriores)
                 tries += 1
                 with self.lock: self.counts["repetidos"] += 1
-                if tries <= 2 and origem == "evolução" and self.elite: spec = mutate(rng.choice(self.elite)[1], rng)
+                if tries <= 2 and origem.startswith("evolução por") and self.elite_d: spec = mutate(rng.choice(self.elite_d[:15])[1], rng)
+                elif tries <= 2 and origem == "evolução" and self.elite: spec = mutate(rng.choice(self.elite)[1], rng)
                 elif tries <= 2 and origem == "aprendizado": spec = self.learned_spec(rng)
                 else: spec = rand_spec(rng); origem = "aleatório"      # evolucao/aprendizado esgotaram a vizinhanca: volta a explorar o espaco todo
                 k = spec_key(spec)
@@ -833,6 +835,9 @@ class Factory:
                 with self.lock: self.pend.append(f"{k:012x} {verdict[:60]}")
             tks = [x for x in stages if x[0] == "TICKS REAIS"]
             if tks: self.learn_ticks(spec, tks[0][1])
+            qs = next((x[3] for x in stages if x[0] == "QUALIDADE" and isinstance(x[3], dict) and "dpos" in x[3]), None); dpos_r = qs["dpos"] if qs else None
+            if qs and qs.get("pf", 0) >= 1.0 and qs.get("n", 0) >= 150:
+                with self.lock: self.elite_d.append((qs["dpos"], spec)); self.elite_d = sorted(self.elite_d, key=lambda x: -x[0])[:40]
             if t0s.get("n", 0) >= 100 and t0s["R"] > -0.02:
                 with self.lock:
                     self.elite.append((t0s["R"], spec)); self.elite = sorted(self.elite, key=lambda x: -x[0])[:60]
@@ -862,7 +867,11 @@ class Factory:
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
                 rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
+                if dpos_r is not None: rec["dpos"] = dpos_r
                 self.save(rec)
+                if CFG.get("q_auto") and dpos_r is not None and dpos_r >= CFG["q_days"] and CFG["q_days"] < 0.95:      # escada: bateu o nivel -> procura o proximo (30 -> 40 -> ... -> 70 -> 80 ...)
+                    st_ = float(CFG.get("q_step", 0.10)); novo = min(0.95, max(CFG["q_days"] + st_, math.floor(dpos_r / st_ + 1e-9) * st_ + st_)); old_ = CFG["q_days"]; CFG["q_days"] = round(novo, 2)
+                    self.log(-1, "veredito", f"NIVEL SUBIU: robô #{rid} teve {dpos_r * 100:.0f}% dos dias positivos no mês (nível era {old_ * 100:.0f}%). Agora a fábrica busca ≥{CFG['q_days'] * 100:.0f}%.")
             self.log(slot, "veredito", f"#{rid} {verdict}"); self.wait(pace * 0.25)
 
     @staticmethod
@@ -948,7 +957,7 @@ class Factory:
             try:
                 j = json.load(open(fs[-1], encoding="utf-8"))
                 for nm in ("fam", "filt", "tp", "sl", "grid"): self.L[nm] = {k: list(v) for k, v in j["L"].get(nm, [])}
-                self.hs = np.array(j["hs"], dtype=float); self.hc = np.array(j["hc"], dtype=float); self.elite = [(float(a), b) for a, b in j["elite"]]; self.carried = int(j.get("gerados", 0))
+                self.hs = np.array(j["hs"], dtype=float); self.hc = np.array(j["hc"], dtype=float); self.elite = [(float(a), b) for a, b in j["elite"]]; self.elite_d = [(float(a), b) for a, b in j.get("elite_d", [])]; self.carried = int(j.get("gerados", 0)); CFG["q_days"] = max(CFG["q_days"], float(j.get("q_days", 0)))
                 print(f"memória: {len(self.seen)} estratégias já geradas e aprendizado de {self.carried} robôs carregados de {os.path.basename(fs[-1])}")
             except Exception as e: print("memória de aprendizado ilegível, começando do zero:", repr(e))
         else: print(f"memória: {len(self.seen)} estratégias já geradas carregadas (sem aprendizado salvo ainda)")
@@ -958,14 +967,14 @@ class Factory:
         if not d: return
         os.makedirs(d, exist_ok=True)
         with self.lock:
-            pend = self.pend; self.pend = []; L = {nm: [[k, list(v)] for k, v in self.L[nm].items()] for nm in self.L}; hs = self.hs.tolist(); hc = self.hc.tolist(); elite = [[sc, sp] for sc, sp in self.elite]; g = self.counts["gerados"] + self.carried
+            pend = self.pend; self.pend = []; L = {nm: [[k, list(v)] for k, v in self.L[nm].items()] for nm in self.L}; hs = self.hs.tolist(); hc = self.hc.tolist(); elite = [[sc, sp] for sc, sp in self.elite]; elite_d = [[sc, sp] for sc, sp in self.elite_d]; nivel = CFG.get("q_days", 0.3); g = self.counts["gerados"] + self.carried
         with self.lock: nk = self.newk; self.newk = []
         if nk:
             self.chunk += 1; np.array(nk, dtype="<u8").tofile(os.path.join(d, f"chaves_{self.sess}_{self.chunk:04d}.bin"))
         if pend:
             with open(os.path.join(d, f"vistos_{self.sess}.txt"), "a", encoding="utf-8") as fh: fh.write("\n".join(pend) + "\n")
         fin = os.path.join(d, f"aprendizado_{self.sess}.json"); tmp = fin + ".tmp"
-        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
+        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, elite_d=elite_d, q_days=nivel, gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
 
     def mem_loop(self):
         while not self.stop:

@@ -168,7 +168,7 @@ function animate(){requestAnimationFrame(animate);controls.update();const t=Date
 
 const CFGF=[["h","Recursos"],["cores","Núcleos em uso","sel"],["target","Parar após N robôs na meta",0,1000,1],["evolve","Chance de evoluir um robô bom (0 a 1)",0,1,0.05],["learn_p","Chance de usar o aprendizado (0 a 1)",0,1,0.05],
 ["h","Meta e conta"],["min_daily","Meta US$/dia",0,10000,1],["min_save_daily","Mínimo US$/dia para salvar",0,10000,0.5],["bank","Banca (US$)",10,1000000,10],["max_save_dd","Queda máxima para salvar (%)",1,100,1],["max_dd","Queda máxima na conta (%)",1,100,1],
-["h","Qualidade mínima"],["q_pf","Fator de lucro mínimo",0.5,5,0.05],["q_sharpe","Sharpe mínimo",-1,5,0.1],["q_trades","Operações mínimas",10,5000,10],["q_months","Meses positivos mínimos (0,70 = 70%)",0,1,0.05],["q_folds","Janelas positivas mínimas (0 a 5)",0,5,1],
+["h","Qualidade mínima"],["q_pf","Fator de lucro mínimo",0.5,5,0.05],["q_sharpe","Sharpe mínimo",-1,5,0.1],["q_trades","Operações mínimas",10,5000,10],["q_months","Meses positivos mínimos (0,70 = 70%)",0,1,0.05],["q_days","Dias positivos no mês: nível atual (0,30 = 30%)",0,1,0.05],["q_step","Quanto sobe o nível ao atingir",0.01,0.5,0.05],["q_auto","Subir o nível sozinho (1 = sim, 0 = não)",0,1,1],["q_folds","Janelas positivas mínimas (0 a 5)",0,5,1],
 ["h","Validação"],["min_pf","Fator de lucro mínimo na validação",0.5,5,0.05],["min_oos_is","Razão OOS/IS mínima",0,2,0.05]];
 const inS='width:90px;background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:3px;text-align:right';
 function cfgVal(k){if(!state)return '';if(k==='cores')return state.procs;if(k==='target')return state.target;if(k==='evolve')return state.evolve;if(k==='learn_p')return state.learn_p;return state.cfg[k]}
