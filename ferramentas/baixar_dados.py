@@ -148,7 +148,7 @@ def histdata_zip(sym, ano, mes, log=print):
 def parse_histdata(zbytes, tz):
     z = zipfile.ZipFile(io.BytesIO(zbytes)); nome = [n for n in z.namelist() if n.lower().endswith(".csv")][0]
     d = pd.read_csv(io.BytesIO(z.read(nome)), sep=";", header=None, names=["t", "open", "high", "low", "close", "v"])
-    ts = pd.to_datetime(d.t, format="%Y%m%d %H%M%S").astype("int64").values // 10**9 + 5 * 3600      # HistData = EST fixo (UTC-5, sem horario de verao) -> UTC
+    ts = ((pd.to_datetime(d.t, format="%Y%m%d %H%M%S") - pd.Timestamp("1970-01-01")) // pd.Timedelta(seconds=1)).values + 5 * 3600      # HistData = EST fixo (UTC-5, sem horario de verao) -> UTC
     d["t"] = utc_to_broker(ts.astype(np.float64), tz).astype(np.int64); return d
 
 def baixar_forex_histdata(sym, anos, saida, tz=TZ_BROKER, log=print):
