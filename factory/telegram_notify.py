@@ -41,6 +41,8 @@ def robot(rec, ea_path=None, zip_data=None, log=print):
             tab = rec.get("tabela") or {}; linhas = "\n".join(f"  banca US${b}: lote {v[0]} → US${v[1]}/dia (final US${v[2]}, DD {v[3]}%)" for b, v in tab.items())
             tipo = rec.get("tipo") or ("🏆 BATEU A META" if rec.get("meta") else "🟡 ROBUSTO (abaixo da meta)")
             txt = f"{tipo}\nRobô #{rec['rid']}\n{rec['name']}\n\nEstimativa CONSERVADORA (simulação em velas com lucro ×0,25 e queda ×2,5, pois no MT5 real a simulação superestimou ~5×), com lucro também nos ticks reais de 16/11 a 10/12/2026:\n{linhas}\n\nQualidade: {(rec.get("qual") or {}).get("txt", "n/d")}\n\n⚠️ Só 3,5 semanas de ticks confirmadas; nos testes do MT5 vários robôs aprovados em velas perderam. Use só em DEMO."
+            if rec.get("passed"):
+                txt += "\n\n✅ Etapas que passou: " + " → ".join(["TREINO", "VALIDAÇÃO"] + list(rec["passed"])) + f"\n⛔ Parou em: {rec.get('stopped', '?')}" + (f" ({rec.get('why', '')[:150]})" if rec.get("why") else "")
             ok, info = send(txt, None, zip_data) if zip_data else send(txt, ea_path); log(f"Telegram robô #{rec['rid']}: {'enviado' if ok else 'FALHOU ' + info}")
         except Exception as e: log(f"Telegram erro: {e!r}")
     threading.Thread(target=run, daemon=True).start()
