@@ -905,7 +905,7 @@ class Factory:
             import export_mq5; open(os.path.join(export_mq5.MT5, "Include", "FactoryCore.mqh"), "w", encoding="utf-8-sig").write(export_mq5.CORE)
             nm = export_mq5.gen(rec["spec"], rec["rid"], rec["name"] + " | " + rec["verdict"]); self.log(-1, "veredito", f"salvo em factory/aprovados e exportado como EA {nm}.mq5 (pasta Experts do MT5)")
             try:
-                import telegram_notify; telegram_notify.robot(rec, os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), log=lambda m: self.log(-1, "veredito", m))
+                import telegram_notify; telegram_notify.robot(rec, os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), zip_data=self.zip_of(rec), log=lambda m: self.log(-1, "veredito", m))
             except Exception as e: self.log(-1, "erro", f"telegram: {e!r}")
         except Exception as e: self.log(-1, "erro", f"exportar: {e!r}")
 
@@ -914,7 +914,11 @@ class Factory:
         import io, zipfile, export_mq5
         with self.lock: r = next((x for x in list(self.hall) + list(self.cands) if x["rid"] == rid), None)
         if not r: return None, None
-        aprov = "meta" in r
+        return self.zip_of(r)
+
+    def zip_of(self, r):
+        import io, zipfile, export_mq5
+        rid = r["rid"]; aprov = "meta" in r
         desc = (r["name"] + " | " + (r["verdict"] if aprov else "NAO APROVADO: parou em " + r["stopped"]))[:150]
         for sub in ("Experts", "Include"): os.makedirs(os.path.join(export_mq5.MT5, sub), exist_ok=True)
         nm = export_mq5.gen(r["spec"], rid, desc); mq5 = open(os.path.join(export_mq5.MT5, "Experts", nm + ".mq5"), "rb").read()

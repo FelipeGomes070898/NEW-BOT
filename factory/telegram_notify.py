@@ -22,7 +22,7 @@ def _post(method, fields, files=None):
         with urllib.request.urlopen(req, timeout=30) as r: return True, r.read().decode()[:200]
     except Exception as e: return False, repr(e).replace(c["token"], "***")
 
-def send(text, doc=None):
+def send(text, doc=None, zip_data=None):
     """texto (e opcionalmente um arquivo) com intervalo minimo de 3 s entre mensagens (limite do Telegram)"""
     with _lock:
         w = 3.0 - (time.time() - _last[0])
@@ -30,16 +30,18 @@ def send(text, doc=None):
         ok, info = _post("sendMessage", {"text": text[:3900]})
         if ok and doc and os.path.exists(doc):
             time.sleep(1); ok2, info2 = _post("sendDocument", {"caption": os.path.basename(doc)}, {"document": (os.path.basename(doc), open(doc, "rb").read())}); ok = ok and ok2; info = info2 if not ok2 else info
+        if ok and zip_data:      # (nome, bytes) do .zip pronto para instalar no MT5
+            time.sleep(1); ok3, info3 = _post("sendDocument", {"caption": "Pacote para o MT5: copie Experts/ e Include/ para MQL5 (veja o LEIA-ME.txt)"}, {"document": (zip_data[0] + ".zip", zip_data[1])}); ok = ok and ok3; info = info3 if not ok3 else info
         _last[0] = time.time(); return ok, info
 
-def robot(rec, ea_path=None, log=print):
+def robot(rec, ea_path=None, zip_data=None, log=print):
     """chamado quando um robo e aprovado/robusto: manda resumo + o arquivo .mq5"""
     def run():
         try:
             tab = rec.get("tabela") or {}; linhas = "\n".join(f"  banca US${b}: lote {v[0]} → US${v[1]}/dia (final US${v[2]}, DD {v[3]}%)" for b, v in tab.items())
             tipo = "🏆 BATEU A META" if rec.get("meta") else "🟡 ROBUSTO (abaixo da meta)"
             txt = f"{tipo}\nRobô #{rec['rid']}\n{rec['name']}\n\nEstimativa CONSERVADORA (simulação em velas com lucro ×0,25 e queda ×2,5, pois no MT5 real a simulação superestimou ~5×), com lucro também nos ticks reais de 16/11 a 10/12/2026:\n{linhas}\n\nQualidade: {(rec.get("qual") or {}).get("txt", "n/d")}\n\n⚠️ Só 3,5 semanas de ticks confirmadas; nos testes do MT5 vários robôs aprovados em velas perderam. Use só em DEMO."
-            ok, info = send(txt, ea_path); log(f"Telegram robô #{rec['rid']}: {'enviado' if ok else 'FALHOU ' + info}")
+            ok, info = send(txt, None, zip_data) if zip_data else send(txt, ea_path); log(f"Telegram robô #{rec['rid']}: {'enviado' if ok else 'FALHOU ' + info}")
         except Exception as e: log(f"Telegram erro: {e!r}")
     threading.Thread(target=run, daemon=True).start()
 
