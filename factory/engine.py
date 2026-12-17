@@ -747,7 +747,7 @@ def spec_key(spec):
 class Factory:
     def __init__(self, workers=10, procs=0):
         self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.newk = []; self.chunk = 0; self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
-        self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
+        self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.holdok = []; self.hold_n = 0; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.elite_d = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
     def learn_update(self, spec, t0):
@@ -864,11 +864,18 @@ class Factory:
                     if cx.get("lot") and not cs.get("lot"): cs["lot"] = cx["lot"]
                     cr = dict(rid=rid, name=spec_name(final), spec=cs, passed=okn, stopped=(bad[0] if bad else "?"), why=(bad[2][:160] if bad else ""), verdict=verdict[:200], daily=ex.get("daily"), final=ex.get("final"), t=time.strftime("%H:%M:%S"))
                     with self.lock: self.cands.append(cr); self.cands = sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-300:]
-                    if "HOLDOUT" in okn:      # passou no holdout (periodo final intocado) mas nao fechou a meta/ nao foi salvo: manda para o Telegram mesmo assim
-                        try:
-                            import telegram_notify; cr["tipo"] = "🟠 PASSOU NO HOLDOUT (abaixo da meta, não aprovado)"; nm_, zb_ = self.zip_of(cr)
-                            telegram_notify.robot(cr, None, zip_data=(nm_, zb_), log=lambda m: self.log(-1, "veredito", m))
-                        except Exception as e: self.log(-1, "erro", f"telegram holdout: {e!r}")
+            if any(x[0] == "HOLDOUT" and x[1] for x in stages):      # lista propria: tudo que passou no HOLDOUT (aprovado ou nao), com menu de download no painel
+                try:
+                    okh = [x[0] for x in stages if x[1] and x[0] != "APRIMORAR"]; badh = next((x for x in stages if not x[1] and x[0] != "APRIMORAR"), None); lot_ = next((x[3].get("lot") for x in reversed(stages) if isinstance(x[3], dict) and x[3].get("lot")), None)
+                    exh = next((x[3] for x in reversed(stages) if isinstance(x[3], dict) and "daily" in x[3]), {}); csh = dict(final) if isinstance(final, dict) else dict(spec)
+                    if lot_ and not csh.get("lot"): csh["lot"] = lot_
+                    apr = verdict.startswith("APROVADO") or "vale usar" in verdict
+                    hr = dict(rid=rid, name=spec_name(final), spec=csh, passed=okh, stopped=(badh[0] if badh else "—"), why=(badh[2][:160] if badh else "passou em tudo"), verdict=verdict[:200], daily=exh.get("daily"), final=exh.get("final"), dpos=dpos_r, aprovado=apr, sessao=self.sess, t=time.strftime("%d/%m %H:%M"))
+                    with self.lock: self.holdok.append(hr); self.holdok = self.holdok[-300:]
+                    self.log(-1, "veredito", f"#{rid} PASSOU NO HOLDOUT (parou em: {hr['stopped']}). Está no menu 'Passaram no HOLDOUT' do painel.")
+                    if not apr:
+                        import telegram_notify; hr2 = dict(hr, tipo="🟠 PASSOU NO HOLDOUT (abaixo da meta, não aprovado)"); telegram_notify.robot(hr2, None, zip_data=self.zip_of(hr2), log=lambda m: self.log(-1, "veredito", m))
+                except Exception as e: self.log(-1, "erro", f"holdout lista: {e!r}")
             if verdict.startswith("APROVADO") or "vale usar" in verdict:
                 rec = dict(rid=rid, name=spec_name(final), spec=final, tabela=stages[-1][3].get("tabela"), lot=final.get("lot"), verdict=verdict, daily=stages[-1][3].get("daily", 0), final=stages[-1][3].get("final", 0), t=time.strftime("%H:%M:%S"), meta=verdict.startswith("APROVADO"), qual=next((x[3] for x in stages if x[0] == "QUALIDADE"), None))
                 with self.lock: self.hall.append(rec)
@@ -926,7 +933,7 @@ class Factory:
     def ea_zip(self, rid):
         """monta o zip para baixar: EA .mq5 + FactoryCore.mqh + json do robo (aprovado ou candidato)"""
         import io, zipfile, export_mq5
-        with self.lock: r = next((x for x in list(self.hall) + list(self.cands) if x["rid"] == rid), None)
+        with self.lock: r = next((x for x in list(self.hall) + list(self.cands) + list(self.holdok) if x["rid"] == rid), None)
         if not r: return None, None
         return self.zip_of(r)
 
@@ -957,6 +964,11 @@ class Factory:
             try: self.seen.update(int(x) for x in np.fromfile(f_, dtype="<u8"))
             except Exception as e: print("bloco ilegivel:", f_, repr(e))
         self.seen_loaded = len(self.seen)
+        for f_ in sorted(glob.glob(os.path.join(d, "holdout_*.json"))):      # robos que passaram no HOLDOUT em sessoes anteriores (rid novo para nao colidir)
+            try:
+                for h in json.load(open(f_, encoding="utf-8")):
+                    self.hold_n += 1; h = dict(h); h["rid_orig"] = h["rid"]; h["rid"] = 9000000 + self.hold_n; h["name"] = h["name"] + f" [sessão {h.get('sessao', '?')}, #{h['rid_orig']}]"; h["carregado"] = True; self.holdok.append(h)
+            except Exception as e: print("holdout anterior ilegível:", repr(e))
         fs = sorted(glob.glob(os.path.join(d, "aprendizado_*.json")))
         if fs:
             try:
@@ -978,6 +990,8 @@ class Factory:
             self.chunk += 1; np.array(nk, dtype="<u8").tofile(os.path.join(d, f"chaves_{self.sess}_{self.chunk:04d}.bin"))
         if pend:
             with open(os.path.join(d, f"vistos_{self.sess}.txt"), "a", encoding="utf-8") as fh: fh.write("\n".join(pend) + "\n")
+        with self.lock: mine = [h for h in self.holdok if not h.get("carregado")]
+        if mine: json.dump(mine, open(os.path.join(d, f"holdout_{self.sess}.json"), "w", encoding="utf-8"), ensure_ascii=False, default=str)
         fin = os.path.join(d, f"aprendizado_{self.sess}.json"); tmp = fin + ".tmp"
         json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, elite_d=elite_d, q_days=nivel, gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
 
@@ -1026,5 +1040,5 @@ class Factory:
     def snapshot(self, since=0):
         lv = self.learn_view(); cpu = self.cpu_view()
         with self.lock:
-            return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], cands=[{k: v for k, v in c.items() if k != "spec"} for c in sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-40:][::-1]], events=[e for e in self.events if e["id"] > since], last=self.eid,
+            return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], holdok=[{k: v for k, v in c.items() if k != "spec"} for c in self.holdok[::-1]], cands=[{k: v for k, v in c.items() if k != "spec"} for c in sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-40:][::-1]], events=[e for e in self.events if e["id"] > since], last=self.eid,
                         cfg=dict(CFG), mem=dict(carregados=self.seen_loaded, total=len(self.seen), repetidos=self.counts["repetidos"]), cpu=cpu, inflight=self.inflight, procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))

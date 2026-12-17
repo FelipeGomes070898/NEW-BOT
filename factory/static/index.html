@@ -49,7 +49,8 @@ button,input{pointer-events:auto}
   </div>
  </div>
  <div class="left">
-  <div class="g"><h2>Funil de filtros (acumulado)</h2><div class="fun" id="fun"></div></div>
+  <div class="g"><h2>Funil de filtros (acumulado)</h2><div class="fun" id="fun"></div>
+   <div style="margin-top:8px;border-top:1px solid #1e293b;padding-top:7px"><div class="warn" style="margin-bottom:4px">🏁 Passaram no HOLDOUT: <b id="holdn">0</b></div><div style="display:flex;gap:5px"><select id="holdsel" style="flex:1;min-width:0;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;font-size:11px;padding:4px"><option value="">(nenhum ainda)</option></select><button class="btn" id="holdbtn" onclick="var v=document.getElementById('holdsel').value;if(v)location.href='/api/ea?rid='+v">⬇ baixar</button></div></div></div>
   <div class="g"><h2>🧠 Aprendizado (horas e famílias que dão certo)</h2><div id="learn" class="warn" style="line-height:1.5">juntando dados…</div></div>
   <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>Robô selecionado <span class="warn">(clique num operador)</span></h2><div class="sel" id="sel">Clique em um operador na sala.</div></div>
  </div>
@@ -144,6 +145,7 @@ function applyState(st){
  if(selected!==null)showSel(selected);
  const lg=document.getElementById('log');if(st.events.length){const atBottom=true;st.events.forEach(e=>{const p=document.createElement('p');p.className='k-'+e.kind;p.textContent=`[${e.t}] ${e.slot>=0?'M'+(e.slot+1)+' ':''}${e.text}`;lg.appendChild(p)});while(lg.children.length>140)lg.removeChild(lg.firstChild);if(atBottom)lg.scrollTop=lg.scrollHeight;last=st.last}
  const h=document.getElementById('hall');if(st.hall.length)h.innerHTML=st.hall.slice().reverse().map(r=>`<div><b>#${r.rid}</b> ${r.name}<br>${r.verdict} · US$${r.daily}/dia · conta US$${r.final}<br><a href="/api/ea?rid=${r.rid}" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
+ {const hs=document.getElementById('holdsel'),hl=st.holdok||[];document.getElementById('holdn').textContent=hl.length;const cur=hs.value;if(hl.length&&hs.dataset.n!=hl.length+'|'+hl[0].rid){hs.innerHTML=hl.map(r=>`<option value="${r.rid}">#${r.rid_orig||r.rid} · ${r.aprovado?'APROVADO':'parou em '+r.stopped} · US$${r.daily!=null?r.daily:'?'}/dia${r.dpos!=null?' · dias+ '+Math.round(r.dpos*100)+'%':''}${r.carregado?' · sessão anterior':''}</option>`).join('');hs.dataset.n=hl.length+'|'+hl[0].rid;if(cur)hs.value=cur}}
  const cd=document.getElementById('cands');if(st.cands&&st.cands.length)cd.innerHTML=st.cands.map(r=>`<div><b>#${r.rid}</b> ${r.name}<br><span class="warn">parou em <b style="color:#f87171">${r.stopped}</b>: ${r.why||''}</span><br>${r.daily!=null?'US$'+r.daily+'/dia (simulado) · ':''}<a href="/api/ea?rid=${r.rid}" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
  drawBig(st);
  if(st.learn){const L=st.learn;const mx=Math.max(0.05,...L.hours.map(v=>v===null?0:Math.abs(v)));document.getElementById('learn').innerHTML='<div style="display:flex;gap:2px;align-items:flex-end;height:42px">'+L.hours.map((v,i)=>`<div title="${i}h: ${v===null?'—':v+'R'}" style="flex:1;height:${v===null?2:Math.max(3,Math.abs(v)/mx*40)}px;background:${v===null?'#334155':v>=0?'#34d399':'#f87171'}"></div>`).join('')+'</div><div style="display:flex;justify-content:space-between;font-size:9px"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div>'+(L.fam.length?'<br>melhores famílias: '+L.fam.map(f=>`${f[0]} (${f[1]}R)`).join(' · '):'')}
