@@ -5,6 +5,11 @@ ATENCAO: sao dados de OUTRA fonte (nao da sua corretora): spread e horario podem
 import argparse, io, lzma, os, struct, sys, time, zipfile, pickle, datetime as dt
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np, pandas as pd, requests
+try:
+    from tqdm.auto import tqdm
+except Exception:
+    tqdm = None
+STAT = {"bytes": 0, "horas": 0}       # contadores de download (para a barra de progresso)
 
 DIV = {"USDJPY": 1000, "EURJPY": 1000, "GBPJPY": 1000, "AUDJPY": 1000, "CADJPY": 1000, "CHFJPY": 1000, "NZDJPY": 1000}      # demais forex: 5 casas
 FOREX_OK = {"EURUSD", "GBPUSD", "USDJPY", "USDCAD", "AUDUSD", "NZDUSD", "USDCHF", "GBPJPY", "EURJPY", "AUDJPY", "EURGBP", "CADJPY", "CHFJPY", "NZDJPY"}
@@ -45,7 +50,7 @@ def day_task(args):
         for tent in range(4):
             try:
                 r = requests.get(hour_url(sym, t), timeout=30)
-                if r.status_code == 200: raw = r.content
+                if r.status_code == 200: raw = r.content; STAT["bytes"] += len(raw); STAT["horas"] += 1
                 elif r.status_code in (404, 403): raw = b""
                 else: raise RuntimeError(r.status_code)
                 break
@@ -67,12 +72,15 @@ def baixar_forex(sym, anos, saida, tz, ticks_dias, threads, log=print):
     ticks_ini = hoje - dt.timedelta(days=ticks_dias)
     tasks = [(sym, d, div, tz, ticks_dias > 0 and d >= ticks_ini, cache) for d in dias]
     m1 = []; t1 = []; falhas = 0; t0 = time.time()
+    barra = tqdm(total=len(tasks), desc=sym, unit="dia", dynamic_ncols=True) if tqdm else None
     with ThreadPoolExecutor(threads) as ex:
         for i, r in enumerate(ex.map(day_task, tasks), 1):
             if r == "ERRO": falhas += 1
             elif r[0] is not None:
                 m1.append(r[0]); t1.append(r[1]) if r[1] is not None else None
-            if i % 50 == 0 or i == len(tasks): log(f"  {sym}: {i}/{len(tasks)} dias ({(time.time() - t0) / 60:.1f} min)" + (f", {falhas} dias com erro (rode de novo)" if falhas else ""))
+            if barra: barra.update(1); barra.set_postfix(baixado=f"{STAT['bytes'] / 1e6:.0f} MB", horas=STAT["horas"], velas=sum(len(x) for x in m1), erros=falhas)
+            elif i % 50 == 0 or i == len(tasks): log(f"  {sym}: {i}/{len(tasks)} dias ({(time.time() - t0) / 60:.1f} min) {STAT['bytes'] / 1e6:.0f} MB")
+    if barra: barra.close()
     if not m1: raise SystemExit(f"{sym}: nenhum dado recebido (fonte bloqueada ou simbolo errado)")
     m = pd.concat(m1).sort_index(); m = m[~m.index.duplicated()]
     out = pd.DataFrame({"datetime": pd.to_datetime(m.index, unit="s").strftime("%Y.%m.%d %H:%M"), "open": m.bo, "high": m.bh, "low": m.bl, "close": m.bc, "tickvol": m.n, "spread": m.sp})
@@ -87,13 +95,16 @@ def baixar_btc(anos, saida, spread_pts, log=print):
     for _ in range(int(anos * 12) + 1):
         meses.append((y, mo)); mo -= 1
         if mo == 0: y, mo = y - 1, 12
-    frames = []
+    frames = []; barra = tqdm(total=len(meses), desc="BTCUSD", unit="mês", dynamic_ncols=True) if tqdm else None
     for y, mo in reversed(meses):
         url = f"https://data.binance.vision/data/spot/monthly/klines/BTCUSDT/1m/BTCUSDT-1m-{y}-{mo:02d}.zip"
         r = requests.get(url, timeout=120)
+        if barra: barra.update(1); barra.set_postfix(mes=f"{y}-{mo:02d}", baixado=f"{STAT['bytes'] / 1e6:.0f} MB")
         if r.status_code != 200: log(f"  BTCUSD {y}-{mo:02d}: indisponivel ({r.status_code})"); continue
+        STAT["bytes"] += len(r.content)
         d = pd.read_csv(io.BytesIO(zipfile.ZipFile(io.BytesIO(r.content)).read(f"BTCUSDT-1m-{y}-{mo:02d}.csv")), header=None, usecols=[0, 1, 2, 3, 4, 8], names=["t", "open", "high", "low", "close", "n"])
-        d["t"] = np.where(d.t > 1e14, d.t // 1000000, d.t // 1000); frames.append(d); log(f"  BTCUSD {y}-{mo:02d}: {len(d)} velas")
+        d["t"] = np.where(d.t > 1e14, d.t // 1000000, d.t // 1000); frames.append(d)
+    if barra: barra.close()
     if not frames: raise SystemExit("BTCUSD: nada baixado")
     d = pd.concat(frames).drop_duplicates("t").sort_values("t")
     out = pd.DataFrame({"datetime": pd.to_datetime(d.t, unit="s").dt.strftime("%Y.%m.%d %H:%M"), "open": d.open, "high": d.high, "low": d.low, "close": d.close, "tickvol": d.n, "spread": spread_pts})
