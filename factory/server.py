@@ -22,7 +22,7 @@ except Exception as e: print("afinidade nao aplicada:", e)
 NCPU = os.cpu_count() or 1
 F = engine.Factory(max(10, NCPU), procs=CORES)
 
-WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_days=(0, 1), q_step=(0.01, 0.5), q_auto=(0, 1), q_folds=(0, 5),
+WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_days=(0, 1), meta_final=(0, 10000), meta_auto=(0, 1), q_step=(0.01, 0.5), q_auto=(0, 1), q_folds=(0, 5),
           min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1))
 
 class H(BaseHTTPRequestHandler):

@@ -588,7 +588,7 @@ def holdout_gate(spec, bank, lot):
     a["txt"] = f"período final intocado {d.idx[lo].date()} a {d.idx[hi - 1].date()}: banca US${bank:.0f} · lote {a['lot']} (escolhido {lot}) → US${a['final']} | {a['trades']} ops | DD {a['maxdd']}%"; return ok, a
 
 # ------------------------------------------------------------------ funil
-CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.70, q_days=0.30, q_step=0.10, q_auto=1, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=1000.0, banks=[1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=30.0, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
+CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.70, q_days=0.30, q_step=0.10, q_auto=1, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=1000.0, banks=[1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=2.0, meta_final=30.0, meta_auto=1, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
 
 def evaluate(spec, rng, improve=True):
     """devolve lista de etapas [(nome, ok, texto, extra)], spec final e veredito"""
@@ -807,7 +807,7 @@ class Factory:
     def worker(self, slot):
         rng = random.Random(1000 + slot * 7919 + int(time.time()) % 1000)
         while not self.stop:
-            if self.target_meta > 0 and self.counts["meta"] >= self.target_meta and not self.paused:
+            if self.target_meta > 0 and self.counts["meta"] >= self.target_meta and CFG["min_daily"] >= CFG.get("meta_final", 30.0) - 1e-9 and not self.paused:
                 self.paused = True; self.log(-1, "veredito", f"META ATINGIDA: {self.counts['meta']} robô(s) bateram US${CFG['min_daily']}/dia. Fábrica parada.")
             while self.paused and not self.stop: time.sleep(0.2)
             with self.lock: self.rid += 1; rid = self.rid
@@ -884,6 +884,9 @@ class Factory:
                 with self.lock: self.hall.append(rec)
                 if dpos_r is not None: rec["dpos"] = dpos_r
                 self.save(rec)
+                if CFG.get("meta_auto") and verdict.startswith("APROVADO") and CFG["min_daily"] < CFG.get("meta_final", 30.0) - 1e-9:      # escada da meta em dolares: bateu o nivel -> dobra (ate a meta final)
+                    old_m = CFG["min_daily"]; CFG["min_daily"] = round(min(CFG["meta_final"], max(old_m * 2, float(rec.get("daily") or 0) * 1.5)), 2)
+                    self.log(-1, "veredito", f"META SUBIU: robô #{rid} bateu US${old_m}/dia. Agora a fábrica busca US${CFG['min_daily']}/dia (meta final US${CFG['meta_final']}).")
                 if CFG.get("q_auto") and dpos_r is not None and dpos_r >= CFG["q_days"] and CFG["q_days"] < 0.95:      # escada: bateu o nivel -> procura o proximo (30 -> 40 -> ... -> 70 -> 80 ...)
                     st_ = float(CFG.get("q_step", 0.10)); novo = min(0.95, max(CFG["q_days"] + st_, math.floor(dpos_r / st_ + 1e-9) * st_ + st_)); old_ = CFG["q_days"]; CFG["q_days"] = round(novo, 2)
                     self.log(-1, "veredito", f"NIVEL SUBIU: robô #{rid} teve {dpos_r * 100:.0f}% dos dias positivos no mês (nível era {old_ * 100:.0f}%). Agora a fábrica busca ≥{CFG['q_days'] * 100:.0f}%.")
@@ -1001,7 +1004,7 @@ class Factory:
             try:
                 j = json.load(open(fs[-1], encoding="utf-8"))
                 for nm in ("fam", "filt", "tp", "sl", "grid"): self.L[nm] = {k: list(v) for k, v in j["L"].get(nm, [])}
-                self.hs = np.array(j["hs"], dtype=float); self.hc = np.array(j["hc"], dtype=float); self.elite = [(float(a), b) for a, b in j["elite"]]; self.elite_d = [(float(a), b) for a, b in j.get("elite_d", [])]; self.carried = int(j.get("gerados", 0)); CFG["q_days"] = max(CFG["q_days"], float(j.get("q_days", 0)))
+                self.hs = np.array(j["hs"], dtype=float); self.hc = np.array(j["hc"], dtype=float); self.elite = [(float(a), b) for a, b in j["elite"]]; self.elite_d = [(float(a), b) for a, b in j.get("elite_d", [])]; self.carried = int(j.get("gerados", 0)); CFG["q_days"] = max(CFG["q_days"], float(j.get("q_days", 0))); CFG["min_daily"] = max(CFG["min_daily"], float(j.get("meta_nivel", 0)))
                 print(f"memória: {len(self.seen)} estratégias já geradas e aprendizado de {self.carried} robôs carregados de {os.path.basename(fs[-1])}")
             except Exception as e: print("memória de aprendizado ilegível, começando do zero:", repr(e))
         else: print(f"memória: {len(self.seen)} estratégias já geradas carregadas (sem aprendizado salvo ainda)")
@@ -1020,7 +1023,7 @@ class Factory:
         with self.lock: mine = [h for h in self.holdok if not h.get("carregado")]
         if mine: json.dump(mine, open(os.path.join(d, f"holdout_{self.sess}.json"), "w", encoding="utf-8"), ensure_ascii=False, default=str)
         fin = os.path.join(d, f"aprendizado_{self.sess}.json"); tmp = fin + ".tmp"
-        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, elite_d=elite_d, q_days=nivel, gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
+        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, elite_d=elite_d, q_days=nivel, meta_nivel=CFG["min_daily"], gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
 
     def mem_loop(self):
         while not self.stop:
