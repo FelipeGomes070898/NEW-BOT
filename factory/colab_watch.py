@@ -52,6 +52,11 @@ try:
         n_ap = len(glob.glob(FAC + '/aprovados/*.json')); m = s.get('mem', {})
         print(time.strftime('%H:%M:%S'), f"gerados {c['gerados']} | treino {c['treino']} | robustos {c['robustos']} | meta {c['meta']} | salvos {n_ap} | memória {m.get('total', 0)} testados, {m.get('repetidos', 0)} repetidos evitados | {s['rate']}/min")
         i += 1
+        try:
+            vivo = URL and tun is not None and tun.poll() is None and _ok(URL, tries=1, espera=0)[0]      # processo vivo E link respondendo
+            falhas_tunel = 0 if vivo or not URL else falhas_tunel + 1
+            if URL and falhas_tunel >= 2: print('  túnel caiu; reabrindo...'); abrir_tunel(); mostrar_links(); falhas_tunel = 0
+        except Exception as e: print('  erro no túnel:', e)
         time.sleep(60)
         if i % 5 == 0: salvar_estado()
 except KeyboardInterrupt:
