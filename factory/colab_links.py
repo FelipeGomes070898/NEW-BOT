@@ -63,4 +63,12 @@ def mostrar_links():
         print('A fábrica continua rodando; robôs e memória são salvos no Drive. Rode esta célula de novo para tentar outra vez.')
     print('(o endereço direto "...colab.dev" dá erro 404 como link comum: não use)')
 
-abrir_tunel(); mostrar_links()
+def painel_no_colab(altura=820):
+    # painel direto dentro do Colab (como antes); o link do tunel acima continua como reserva
+    try:
+        from google.colab import output
+        print('\n>>> PAINEL AQUI NO COLAB (abaixo). Se ficar em branco, use o link do túnel acima.')
+        output.serve_kernel_port_as_iframe(8765, path='/?k=' + SENHA, height=str(altura))
+    except Exception as e: print('painel dentro do Colab indisponível (' + type(e).__name__ + '): use o link do túnel')
+
+abrir_tunel(); mostrar_links(); painel_no_colab()
