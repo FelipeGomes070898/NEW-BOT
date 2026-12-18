@@ -89,6 +89,19 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, "{}")
         self.send(404, "{}")
 
+import socket
+class _S6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+    def server_bind(self):
+        try: self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)      # aceita IPv4 e IPv6 (o proxy do Colab pode chamar por ::1)
+        except Exception: pass
+        super().server_bind()
+def _mk(host, port):
+    if ":" in host:
+        try: return _S6((host, port), H)
+        except Exception: host = "0.0.0.0"
+    return ThreadingHTTPServer((host, port), H)
+
 def _post(self):
     u = urlparse(self.path)
     if TOKEN:
@@ -118,4 +131,4 @@ if __name__ == "__main__":
     try:
         import llm_ideas; llm_ideas.start(F)
     except Exception as e: print("LLM desligado:", e)
-    print(f"Painel: http://localhost:{port} | nucleos: {CORES}"); ThreadingHTTPServer((HOST, port), H).serve_forever()
+    print(f"Painel: http://localhost:{port} | nucleos: {CORES}"); _mk(HOST, port).serve_forever()
