@@ -53,6 +53,8 @@ def mr_start(body):
     return {"ok": True, "cores": cfg["cores"], "params": 0}
 
 class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"      # conexao mantida aberta: cada consulta pelo tunel nao precisa reabrir a conexao
+    timeout = 60
     def log_message(self, *a): pass
     def send(self, code, body, ctype="application/json"):
         b = body if isinstance(body, bytes) else body.encode("utf-8"); self.send_response(code); self.send_header("Content-Type", ctype + "; charset=utf-8")
