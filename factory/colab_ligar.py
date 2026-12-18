@@ -1,6 +1,6 @@
 # Liga a fabrica (celula 3 do notebook executa este arquivo)
 import subprocess, time, requests, os, secrets
-nuc = max(1, min(int(NUCLEOS), os.cpu_count() or 1))
+nuc = max(1, min(int(NUCLEOS), (os.cpu_count() or 1) - (1 if (os.cpu_count() or 1) > 2 else 0)))      # deixa 1 nucleo livre p/ o painel/tunel responderem rapido
 SENHA = secrets.token_urlsafe(16)      # senha do painel: só quem tem o link completo entra
 subprocess.run(['pkill', '-f', 'server.py 8765'], capture_output=True); time.sleep(2)      # derruba servidor de uma execucao anterior (senão ele segura a porta com a senha antiga e o painel dá 'acesso negado')
 env = dict(os.environ, FAB_MT5=FAC + '/mt5_out/MQL5', FAB_TOKEN=SENHA, FAB_HOST='::', FAB_STATE=EST + '/memoria', FAB_SESSION=SESSAO)
