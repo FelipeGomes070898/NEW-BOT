@@ -28,9 +28,34 @@ button,input{pointer-events:auto}
 .sel{font-size:11px;line-height:1.5;overflow-y:auto;flex:1;min-height:80px}.chip{display:inline-block;padding:1px 6px;border-radius:9px;margin:1px;font-size:10px}.c1{background:#064e3b;color:#6ee7b7}.c0{background:#7f1d1d;color:#fca5a5}
 #tip{position:absolute;pointer-events:none;background:rgba(15,23,42,.95);border:1px solid #38bdf8;border-radius:8px;padding:5px 8px;font-size:11px;opacity:0;transform:translate(-50%,-130%);z-index:9;max-width:320px}
 .warn{font-size:10.5px;color:#94a3b8}
+
+#mrbtn{position:fixed;right:14px;bottom:14px;z-index:20;background:#0ea5e9;color:#fff;border:0;border-radius:22px;padding:10px 16px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+#mr{display:none;position:fixed;inset:0;z-index:30;background:rgba(2,6,23,.94);overflow:auto;padding:18px;color:#e2e8f0;font-size:12.5px}
+#mr .w{max-width:1000px;margin:0 auto}#mr h1{font-size:18px;margin:0 0 6px}#mr .row{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+#mr label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#94a3b8}#mr input,#mr select{background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:5px 7px}
+#mr .b{background:#0ea5e9;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}#mr .b2{background:#334155}#mr .box{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:10px;margin:8px 0}
+#mr table{border-collapse:collapse;width:100%}#mr td,#mr th{border-bottom:1px solid #1e293b;padding:3px 6px;text-align:right;font-size:12px}#mr td:first-child,#mr th:first-child{text-align:left}
+#mr .ok{color:#6ee7b7}#mr .no{color:#fca5a5}#mr .bar{height:8px;background:#1e293b;border-radius:5px;overflow:hidden}#mr .bar i{display:block;height:100%;background:#38bdf8}
+#mr pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;max-height:170px;overflow:auto;margin:0}
 </style></head>
 <body>
 <canvas id="cv"></canvas>
+<button id="mrbtn" onclick="mrOpen()">🔧 Aprimorar meu robô</button>
+<div id="mr"><div class="w">
+ <div style="display:flex;justify-content:space-between;align-items:center"><h1>🔧 Aprimorar meu robô</h1><button class="b b2" onclick="mrClose()">✕ fechar</button></div>
+ <div class="warn">Envie o seu EA (.mq5) e as configurações que você usa (.set). O sistema emula o robô em velas M5 do HFM, procura parâmetros melhores e valida com Monte Carlo, vizinhança de parâmetros, custo dobrado e HOLDOUT (maio–nov/2026, nunca visto na busca). A meta diária sobe em escada. No fim você baixa o .mq5 com os valores novos, o .set, o relatório e a curva esperada. A lógica do seu código <b>não</b> é alterada: só os valores dos inputs.</div>
+ <div class="box"><div class="row">
+  <label>Robô (.mq5)<input type="file" id="mr-mq5" accept=".mq5,.txt"></label><label>Configurações (.set)<input type="file" id="mr-set" accept=".set,.txt"></label>
+  <label>Nome<input id="mr-name" value="MeuRobo" style="width:150px"></label></div>
+  <div class="row"><label>Meta final (US$/dia)<input id="mr-goal" type="number" value="30" style="width:90px"></label><label>Banca (US$)<input id="mr-bank" type="number" value="1000" style="width:90px"></label>
+  <label>Tempo (min)<input id="mr-min" type="number" value="30" style="width:80px"></label><label>Núcleos<input id="mr-cores" type="number" value="2" min="1" style="width:70px"></label>
+  <label>Timeframe do gráfico<select id="mr-tf"><option>5</option><option selected>15</option><option>30</option><option>60</option></select></label>
+  <label>Queda máx. (%)<input id="mr-dd" type="number" value="25" style="width:70px"></label><label>Fator conservador<input id="mr-hc" type="number" value="0.5" step="0.05" style="width:70px"></label>
+  <label style="flex-direction:row;align-items:flex-end;gap:5px"><input type="checkbox" id="mr-pause" checked> pausar a fábrica enquanto aprimora</label></div>
+  <div class="row"><button class="b" onclick="mrStart()">▶ iniciar aprimoramento</button><button class="b b2" onclick="fetch('/api/mr/stop',{method:'POST',body:'{}'})">■ parar e gerar arquivos</button><span id="mr-msg" class="warn"></span></div></div>
+ <div class="box" id="mr-st">Nenhum aprimoramento rodando.</div>
+</div></div>
+
 <div class="hud">
  <div class="g top">
   <div><h1>FÁBRICA DE ROBÔS · XAUUSD M5</h1><span class="warn">dados reais HFM (MT5) · bancas US$100 a 1.000 · lotes 0,01 a 0,50 (testa todos e escolhe o melhor)</span></div>
@@ -184,4 +209,29 @@ function buildCfg(){const el=document.getElementById('cfgf');if(!state)return;le
 function saveCfg(k,v){if(v===''||isNaN(+v))return;fetch('/api/set?'+k+'='+encodeURIComponent(v))}
 function toggleCfg(){const p=document.getElementById('cfgp');const open=p.style.display==='none';p.style.display=open?'block':'none';if(open)buildCfg()}
 window.onload=init;
+
+let mrT=null;
+function mrOpen(){document.getElementById('mr').style.display='block';mrPoll()}
+function mrClose(){document.getElementById('mr').style.display='none';clearTimeout(mrT)}
+function mrB64(f){return new Promise(r=>{const fr=new FileReader();fr.onload=()=>{const a=new Uint8Array(fr.result);let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode.apply(null,a.subarray(i,i+8192));r(btoa(s))};fr.readAsArrayBuffer(f)})}
+async function mrStart(){const m=document.getElementById('mr-mq5').files[0],s=document.getElementById('mr-set').files[0],g=id=>document.getElementById(id);const msg=g('mr-msg');
+ if(!m){msg.textContent='escolha o arquivo .mq5';return}msg.textContent='enviando…';
+ const body={mq5:await mrB64(m),set:s?await mrB64(s):'',name:g('mr-name').value,goal:g('mr-goal').value,bank:g('mr-bank').value,minutes:g('mr-min').value,cores:g('mr-cores').value,chart_tf:g('mr-tf').value,max_dd:g('mr-dd').value,haircut:g('mr-hc').value,pause_factory:g('mr-pause').checked};
+ try{const r=await fetch('/api/mr/start',{method:'POST',body:JSON.stringify(body)});const j=await r.json();msg.textContent=j.erro?('erro: '+j.erro):('iniciado ('+j.params+' parâmetros em busca)');mrPoll()}catch(e){msg.textContent='falha: '+e}}
+const mrf=(x,d=2)=>x==null?'-':(+x).toFixed(d);
+function mrRow(t,m){return m?`<tr><td>${t}</td><td>${mrf(m.net,0)}</td><td>${mrf(m.daily)}</td><td>${mrf(m.daily_pct,3)}%</td><td>${mrf(m.pf)}</td><td>${mrf(m.dd,1)}%</td><td>${mrf(m.mpos*100,0)}%</td><td>${mrf(m.dpos*100,0)}%</td><td>${m.n}</td><td>${m.ruined?'<span class=no>quebrou</span>':''}</td></tr>`:''}
+async function mrPoll(){clearTimeout(mrT);if(document.getElementById('mr').style.display!=='block')return;
+ try{const s=await (await fetch('/api/mr/state')).json();const el=document.getElementById('mr-st');if(!s.goal){el.textContent='Nenhum aprimoramento rodando.'}else{
+  const pct=s.done?100:Math.min(100,100*s.elapsed/60/(s.minutes||1));let h=`<b>${s.status}</b> · ${s.evals} testes · ${Math.floor(s.elapsed/60)}min ${s.elapsed%60}s de ${s.minutes} · nível da meta: US$${s.level}/dia (final US$${s.goal})<div class="bar" style="margin:6px 0"><i style="width:${pct}%"></i></div>`;
+  (s.warn||[]).forEach(w=>h+=`<div class=no>⚠ ${w}</div>`);
+  h+='<table><tr><th></th><th>lucro US$</th><th>US$/dia</th><th>%/dia</th><th>PF</th><th>queda</th><th>meses+</th><th>dias+</th><th>ops</th><th></th></tr>';
+  if(s.baseline){h+=mrRow('Original · desenvolvimento',s.baseline.dev)+mrRow('Original · holdout',s.baseline.hold)}
+  if(s.best)h+=mrRow('Melhor da busca (pont. '+s.best.score+')',s.best);h+='</table>';
+  if(s.verdict)h+=`<div style="margin:8px 0;font-weight:700">${s.verdict}</div>`;
+  if((s.variants||[]).length){h+='<h3 style="margin:8px 0 4px">Robôs finais (agentes diferentes)</h3><table><tr><th>variante</th><th>veredito</th><th>estim. US$/dia</th><th>desenv. US$/dia</th><th>holdout US$</th><th>queda</th><th>principais mudanças</th><th></th></tr>';
+   s.variants.forEach(v=>{h+=`<tr><td>${v.vid}</td><td>${v.verdict}</td><td>${mrf(v.est)}</td><td>${mrf(v.dev&&v.dev.daily)}</td><td>${mrf(v.hold&&v.hold.net,0)}</td><td>${mrf(v.dev&&v.dev.dd,1)}%</td><td style="text-align:left;font-size:10.5px">${(v.changes||[]).slice(0,6).map(c=>c[0].replace('Inp','')+': '+c[1]+'→'+c[2]).join(' · ')}</td><td><a href="/api/mr/zip?v=${v.vid}" style="color:#38bdf8">⬇ baixar</a></td></tr>`});
+   h+=`</table><div style="margin-top:6px"><a href="/api/mr/zip?v=todos" style="color:#38bdf8">⬇ baixar todas as variantes juntas</a></div>`}
+  if((s.cands||[]).length){h+='<h3 style="margin:8px 0 4px">Candidatos validados (funil)</h3>';s.cands.slice().reverse().slice(0,8).forEach(c=>{h+=`<div style="margin:3px 0"><b>${c.tag}</b> · ${c.verdict} · estim. US$${c.est}/dia · `+c.stages.map(x=>`<span class="${x[1]?'ok':'no'}" title="${String(x[2]).replace(/"/g,"'")}">${x[1]?'✔':'✘'} ${x[0].split(' ')[0]}</span>`).join(' ')+'</div>'})}
+  h+='<h3 style="margin:8px 0 4px">Registro</h3><pre>'+(s.log||[]).slice(-14).join('\n')+'</pre>';el.innerHTML=h}}catch(e){}
+ mrT=setTimeout(mrPoll,2000)}
 </script></body></html>

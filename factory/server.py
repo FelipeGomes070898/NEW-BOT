@@ -1,9 +1,9 @@
 """Servidor local: painel web em tempo real. Uso: python server.py [porta]   ->  http://localhost:8765"""
-import json, sys, os, threading
+import json, sys, os, threading, time
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"): os.environ.setdefault(_v, "1")      # 1 thread por processo: evita varios processos brigando pelos mesmos nucleos
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
-import engine
+import engine, base64
 HERE = os.path.dirname(os.path.abspath(__file__))
 def _arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -25,6 +25,27 @@ F = engine.Factory(max(10, NCPU), procs=CORES)
 WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_days=(0, 1), meta_final=(0, 10000), meta_auto=(0, 1), q_step=(0.01, 0.5), q_auto=(0, 1), q_folds=(0, 5),
           min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1))
 
+MR = {"job": None, "resume": False}      # aprimorar meu robo: um trabalho por vez
+
+def mr_start(body):
+    import meurobo, meurobo_core as mc
+    j = MR["job"]
+    if j and not j.st["done"]: return {"erro": "já existe um aprimoramento rodando"}
+    mq = mc.read_text(base64.b64decode(body.get("mq5", ""))); sx = mc.read_text(base64.b64decode(body["set"])) if body.get("set") else ""
+    if "input" not in mq or "OnTick" not in mq: return {"erro": "o arquivo .mq5 não parece um Expert Advisor (faltam inputs/OnTick)"}
+    num = lambda k, d, lo, hi: min(hi, max(lo, float(body.get(k, d) or d)))
+    cfg = dict(goal=num("goal", 30, 0.1, 100000), bank=num("bank", 1000, 50, 1000000), minutes=num("minutes", 30, 1, 1440), cores=int(num("cores", 2, 1, NCPU)), chart_tf=int(num("chart_tf", 15, 5, 60)), max_dd=num("max_dd", 25, 5, 90),
+               haircut=num("haircut", 0.5, 0.05, 1), min_days=num("min_days", 0.30, 0, 1), min_months=num("min_months", 0.70, 0, 1))
+    job = meurobo.Job(mq, sx, body.get("name") or "MeuRobo", cfg, log=lambda m: print("[meurobo]", m, flush=True))
+    MR["job"] = job; MR["resume"] = bool(body.get("pause_factory", True)) and not F.paused
+    if MR["resume"]: F.paused = True
+    job.start()
+    def watch():
+        while not job.st["done"]: time.sleep(2)
+        if MR["resume"]: F.paused = False
+    threading.Thread(target=watch, daemon=True).start()
+    return {"ok": True, "cores": cfg["cores"], "params": len(job.space)}
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ctype="application/json"):
@@ -38,6 +59,13 @@ class H(BaseHTTPRequestHandler):
                 b = open(os.path.join(HERE, "static", "index.html"), "rb").read(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Set-Cookie", "fab=" + TOKEN + "; Path=/; HttpOnly; SameSite=Lax; Secure"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
             if ck.get("fab") != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
+        if u.path == "/api/mr/state":
+            j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "nenhum"}, default=str))
+        if u.path == "/api/mr/zip":
+            j = MR["job"]; v = q.get("v", ["V1"])[0]; b = j.zips.get(v) if j else None
+            if not b: return self.send(404, '{"erro":"arquivo ainda não existe"}')
+            nm = (j.name + ("_APRIMORADOS" if v == "todos" else "_APRIMORADO_" + v)) + ".zip"
+            self.send_response(200); self.send_header("Content-Type", "application/zip"); self.send_header("Content-Disposition", f'attachment; filename="{nm}"'); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         if u.path in ("/", "/index.html"): return self.send(200, open(os.path.join(HERE, "static", "index.html"), "rb").read(), "text/html")
         if u.path == "/api/state": return self.send(200, json.dumps(F.snapshot(int(q.get("since", ["0"])[0])), default=lambda o: o.item() if hasattr(o, "item") else str(o)))
         if u.path == "/api/ea":
@@ -60,6 +88,25 @@ class H(BaseHTTPRequestHandler):
             if "evolve" in q: F.evolve = min(1.0, max(0.0, float(q["evolve"][0])))
             return self.send(200, "{}")
         self.send(404, "{}")
+
+def _post(self):
+    u = urlparse(self.path)
+    if TOKEN:
+        ck = dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";") if "=" in c)
+        if ck.get("fab") != TOKEN: return self.send(401, '{"erro":"acesso negado"}')
+    try:
+        n = int(self.headers.get("Content-Length", "0"))
+        if n > 8_000_000: return self.send(413, '{"erro":"arquivo grande demais"}')
+        body = json.loads(self.rfile.read(n) or b"{}")
+    except Exception as e: return self.send(400, json.dumps({"erro": repr(e)}))
+    try:
+        if u.path == "/api/mr/start": return self.send(200, json.dumps(mr_start(body)))
+        if u.path == "/api/mr/stop":
+            if MR["job"]: MR["job"].stop = True
+            return self.send(200, "{}")
+    except Exception as e: return self.send(500, json.dumps({"erro": repr(e)}))
+    self.send(404, "{}")
+H.do_POST = _post
 
 if __name__ == "__main__":
     port = int(next((a for a in sys.argv[1:] if a.isdigit()), 8765))

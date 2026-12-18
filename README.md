@@ -62,3 +62,7 @@ Meta US$ 30/dia, banca US$ 1.000 e pelo menos 70% dos meses positivos. Tudo muda
 
 Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → Holdout → Meta.
 Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantados porque são baratos e reprovam quase tudo; isso deixou a busca cerca de 6 vezes mais rápida (medido em 2 núcleos).
+
+## Aprimorar meu robô (painel → botão azul "🔧 Aprimorar meu robô")
+Envie o EA (.mq5) e o .set. `factory/meurobo_core.py` emula o EA em velas M5 do HFM (Numba); `factory/meurobo.py` busca parâmetros melhores (evolução) e valida no funil
+desenvolvimento → robustez (Monte Carlo, vizinhança, custo dobrado) → HOLDOUT → meta diária em escada. Saída: zip com `.mq5` (só os valores padrão dos inputs mudam), `.set`, relatório e curva esperada.
