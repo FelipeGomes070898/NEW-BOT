@@ -66,3 +66,7 @@ Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantado
 ## Aprimorar meu robô (painel → botão azul "🔧 Aprimorar meu robô")
 Envie o EA (.mq5) e o .set. `factory/meurobo_core.py` emula o EA em velas M5 do HFM (Numba); `factory/meurobo.py` busca parâmetros melhores (evolução) e valida no funil
 desenvolvimento → robustez (Monte Carlo, vizinhança, custo dobrado) → HOLDOUT → meta diária em escada. Saída: zip com `.mq5` (só os valores padrão dos inputs mudam), `.set`, relatório e curva esperada.
+
+### Votação de indicadores (prever alta/baixa)
+O aprimorador testa um filtro que soma os votos de 11 indicadores no M5 (EMAs, RSI, MACD, Estocástico, CCI, Bollinger, ROC, vela, abertura do dia, tendência de 4h) e só abre compra/venda se o saldo de votos permitir.
+Modo 0 = a favor da maioria, modo 1 = contra a maioria (reversão). Em `factory`: `meurobo_core.votes()` (emulador) e `InpXVote*` (injetados no .mq5). A busca escolhe sozinha modo, saldo mínimo e quais indicadores votam.

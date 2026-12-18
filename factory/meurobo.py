@@ -23,6 +23,7 @@ SPACE = {
     "InpUsePartialClose": (0, 1, "b"), "InpUseTrailingStop": (0, 1, "b"), "InpTrailingStart": (20.0, 300.0, "f"), "InpTrailingStep": (10.0, 200.0, "f"),
     "InpXUseEMA": (0, 1, "b"), "InpXEMAPeriod": (20, 400, "i"), "InpXUseADX": (0, 1, "b"), "InpXADXPeriod": (7, 30, "i"), "InpXADXMin": (10.0, 40.0, "f"), "InpXUseHours": (0, 1, "b"),
     "InpXHourStart": (0, 23, "i"), "InpXHourEnd": (1, 24, "i"), "InpXUseATRMax": (0, 1, "b"), "InpXATRMax": (2.0, 20.0, "f"), "InpXFixSellMgmt": (0, 1, "b"),
+    "InpXVoteOn": (0, 1, "b"), "InpXVoteMode": (0, 1, "i"), "InpXVoteMin": (1, 9, "i"), "InpXVoteMask": (1, 2047, "m"),
     "InpUseBreakEven": (0, 1, "b"), "InpBreakEvenStart": (20.0, 300.0, "f"), "InpBreakEvenProfit": (0.0, 100.0, "f"), "InpMaxSpread": (20, 100, "i"), "InpAvoidNews": (0, 1, "b"),
 }
 LABEL = {"InpAIControlsLotSize": "IA controla o lote (sem IA => lote mínimo)", "InpSLTpMult": "Stop = X × TP", "InpTakeProfit": "Take Profit (pts)", "InpGridStep": "Distância do grid (pts)"}
@@ -39,7 +40,8 @@ def clamp(nm, v):
     if k == "b": return bool(v)
     if k == "tf": return int(min((5, 15, 30, 60), key=lambda t: abs(t - v)))
     v = min(hi, max(lo, v))
-    return int(round(v)) if k == "i" else round(v, 2)
+    if k == "m": return int(round(v))
+    return int(round(v)) if k in ("i", "m") else round(v, 2)
 
 def norm(par): return {k: (mc.tf_minutes(v) if k == "InpCandleTimeframe" else v) for k, v in par.items()}
 def pkey(par): return hashlib.sha1(json.dumps({k: par[k] for k in SPACE}, sort_keys=True, default=str).encode()).hexdigest()[:14]
@@ -53,6 +55,10 @@ def mutate(par, rng, space, k=None, parent2=None):
         lo, hi, kind = space[nm]
         if kind == "b": p[nm] = not bool(p[nm])
         elif kind == "tf": p[nm] = rng.choice([5, 15, 30, 60])
+        elif kind == "m":
+            x = int(p[nm])
+            for _ in range(rng.choice([1, 1, 2])): x ^= 1 << rng.randrange(11)
+            p[nm] = x if x > 0 else 2047
         else:
             sc = rng.choice([0.04, 0.12, 0.35]); p[nm] = clamp(nm, float(p[nm]) + rng.gauss(0, 1) * sc * (hi - lo))
     return p
@@ -60,7 +66,7 @@ def mutate(par, rng, space, k=None, parent2=None):
 def neighbor(par, rng, space, amp=0.15):
     p = dict(par)
     for nm, (lo, hi, kind) in space.items():
-        if kind in ("b", "tf") or rng.random() < 0.4: continue
+        if kind in ("b", "tf", "m") or rng.random() < 0.4: continue
         v = float(p[nm]); p[nm] = clamp(nm, v * (1 + rng.uniform(-amp, amp)) if abs(v) > 1e-9 else v)
     return p
 
@@ -75,8 +81,38 @@ input int      InpXHourStart = 7;                    // Hora inicial
 input int      InpXHourEnd = 20;                     // Hora final (exclusiva)
 input bool     InpXUseATRMax = false;                // Bloqueia entrada se ATR M15 > maximo (precisa do filtro de volatilidade ligado)
 input double   InpXATRMax = 8.0;                     // ATR maximo (em preco)
-input bool     InpXFixSellMgmt = false;              // Break-even e trailing tambem para VENDAS (correcao)"""
+input bool     InpXFixSellMgmt = false;              // Break-even e trailing tambem para VENDAS (correcao)
+input bool     InpXVoteOn = false;                   // VOTACAO de indicadores (M5): so abre a favor do saldo de votos
+input int      InpXVoteMode = 0;                     // 0 = a favor da maioria (tendencia) | 1 = contra a maioria (reversao)
+input int      InpXVoteMin = 4;                      // Saldo minimo de votos (altas menos baixas)
+input int      InpXVoteMask = 2047;                  // Quais indicadores votam (bits 0..10: EMA20/50, EMA200, RSI, MACD, Estocastico, CCI, Bollinger, ROC6, vela, abertura do dia, EMA48/144)"""
 XFUNC = """int g_xEma = INVALID_HANDLE, g_xAdx = INVALID_HANDLE;
+int g_vE20 = INVALID_HANDLE, g_vE50 = INVALID_HANDLE, g_vE200 = INVALID_HANDLE, g_vRsi = INVALID_HANDLE, g_vMacd = INVALID_HANDLE, g_vSto = INVALID_HANDLE;
+int g_vCci = INVALID_HANDLE, g_vSma = INVALID_HANDLE, g_vE48 = INVALID_HANDLE, g_vE144 = INVALID_HANDLE;
+
+double VB(int h, int buf = 0) { double b[1]; if(h == INVALID_HANDLE) return EMPTY_VALUE; if(CopyBuffer(h, buf, 1, 1, b) <= 0) return EMPTY_VALUE; return b[0]; }
+int Sg(double x) { return x > 0 ? 1 : (x < 0 ? -1 : 0); }
+
+//+------------------------------------------------------------------+
+//| Saldo de votos (altas - baixas) dos indicadores M5 na vela fechada |
+//+------------------------------------------------------------------+
+int VoteNet()
+{
+    double c = iClose(_Symbol, PERIOD_M5, 1), o = iOpen(_Symbol, PERIOD_M5, 1), c7 = iClose(_Symbol, PERIOD_M5, 7);
+    int net = 0; double a, b;
+    if((InpXVoteMask & 1) != 0)    { a = VB(g_vE20); b = VB(g_vE50); if(a != EMPTY_VALUE && b != EMPTY_VALUE) net += Sg(a - b); }
+    if((InpXVoteMask & 2) != 0)    { a = VB(g_vE200); if(a != EMPTY_VALUE) net += Sg(c - a); }
+    if((InpXVoteMask & 4) != 0)    { a = VB(g_vRsi); if(a != EMPTY_VALUE && MathAbs(a - 50.0) > 5.0) net += Sg(a - 50.0); }
+    if((InpXVoteMask & 8) != 0)    { a = VB(g_vMacd, 0); b = VB(g_vMacd, 1); if(a != EMPTY_VALUE && b != EMPTY_VALUE) net += Sg(a - b); }
+    if((InpXVoteMask & 16) != 0)   { a = VB(g_vSto); if(a != EMPTY_VALUE) net += (a > 60.0 ? 1 : (a < 40.0 ? -1 : 0)); }
+    if((InpXVoteMask & 32) != 0)   { a = VB(g_vCci); if(a != EMPTY_VALUE) net += (a > 50.0 ? 1 : (a < -50.0 ? -1 : 0)); }
+    if((InpXVoteMask & 64) != 0)   { a = VB(g_vSma); if(a != EMPTY_VALUE) net += Sg(c - a); }
+    if((InpXVoteMask & 128) != 0)  net += Sg(c - c7);
+    if((InpXVoteMask & 256) != 0)  net += Sg(c - o);
+    if((InpXVoteMask & 512) != 0)  net += Sg(c - iOpen(_Symbol, PERIOD_D1, 0));
+    if((InpXVoteMask & 1024) != 0) { a = VB(g_vE48); b = VB(g_vE144); if(a != EMPTY_VALUE && b != EMPTY_VALUE) net += Sg(a - b); }
+    return net;
+}
 
 //+------------------------------------------------------------------+
 //| FILTROS EXTRAS (aprimorador): true = pode abrir a posicao         |
@@ -109,11 +145,23 @@ bool ExtraFilterOk(bool isBuy)
         double t[1];
         if(CopyBuffer(atrHandle, 0, 1, 1, t) > 0 && t[0] > InpXATRMax) return false;
     }
+    if(InpXVoteOn)
+    {
+        int net = VoteNet();
+        if(InpXVoteMode == 0) { if(isBuy && net < InpXVoteMin) return false; if(!isBuy && net > -InpXVoteMin) return false; }
+        else { if(isBuy && net > -InpXVoteMin) return false; if(!isBuy && net < InpXVoteMin) return false; }
+    }
     return true;
 }
 """
 XINIT = """    if(InpXUseEMA) g_xEma = iMA(_Symbol, PERIOD_M15, InpXEMAPeriod, 0, MODE_EMA, PRICE_CLOSE);
-    if(InpXUseADX) g_xAdx = iADX(_Symbol, PERIOD_M15, InpXADXPeriod);"""
+    if(InpXUseADX) g_xAdx = iADX(_Symbol, PERIOD_M15, InpXADXPeriod);
+    if(InpXVoteOn)
+    {
+        g_vE20 = iMA(_Symbol, PERIOD_M5, 20, 0, MODE_EMA, PRICE_CLOSE); g_vE50 = iMA(_Symbol, PERIOD_M5, 50, 0, MODE_EMA, PRICE_CLOSE); g_vE200 = iMA(_Symbol, PERIOD_M5, 200, 0, MODE_EMA, PRICE_CLOSE);
+        g_vRsi = iRSI(_Symbol, PERIOD_M5, 14, PRICE_CLOSE); g_vMacd = iMACD(_Symbol, PERIOD_M5, 12, 26, 9, PRICE_CLOSE); g_vSto = iStochastic(_Symbol, PERIOD_M5, 14, 1, 1, MODE_SMA, STO_LOWHIGH);
+        g_vCci = iCCI(_Symbol, PERIOD_M5, 20, PRICE_TYPICAL); g_vSma = iMA(_Symbol, PERIOD_M5, 20, 0, MODE_SMA, PRICE_CLOSE); g_vE48 = iMA(_Symbol, PERIOD_M5, 48, 0, MODE_EMA, PRICE_CLOSE); g_vE144 = iMA(_Symbol, PERIOD_M5, 144, 0, MODE_EMA, PRICE_CLOSE);
+    }"""
 XSELL = """        if(InpXFixSellMgmt && PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_SELL)
         {
             double askp = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
@@ -347,6 +395,11 @@ class Job:
         gen = 0; last_pipe = 0
         while not self.stop and time.time() - self.t0 < c["minutes"] * 60:
             gen += 1; kids = []
+            if gen == 1 and "InpXVoteOn" in self.space:        # sementes: testa a votacao de indicadores a favor e contra a maioria
+                for md in (0, 1):
+                    for mn in (2, 4, 6):
+                        q = dict(base); q.update(InpXVoteOn=True, InpXVoteMode=md, InpXVoteMin=mn, InpXVoteMask=2047)
+                        if pkey(q) not in self.seen: self.seen.add(pkey(q)); kids.append(q)
             pool_top = elite[:30]
             while len(kids) < lam:
                 src = elite if rng.random() < 0.2 else pool_top; a = min(rng.sample(src, min(2, len(src))), key=lambda e: -e["s"]); b = rng.choice(pool_top)
@@ -510,7 +563,7 @@ class Job:
         L += ["ETAPAS DO FUNIL", ""]
         for s, ok, t in r["stages"]: L.append(f"  {'✔' if ok else '✘'} {s}: {t}")
         L += ["", "O QUE MUDOU (nome · antes → depois)", ""] + [f"  {k}: {fmt(a) if a is not None else '-'} → {fmt(b)}" for k, a, b in ch]
-        xs = [k for k in ("InpXUseEMA", "InpXUseADX", "InpXUseHours", "InpXUseATRMax", "InpXFixSellMgmt") if r["par"].get(k)]
+        xs = [k for k in ("InpXUseEMA", "InpXUseADX", "InpXUseHours", "InpXUseATRMax", "InpXFixSellMgmt", "InpXVoteOn") if r["par"].get(k)]
         L += ["", "MUDANÇAS NO CÓDIGO (.mq5): só ACRESCENTEI código; nada do original foi apagado", "  • novos inputs InpX* (filtros extras) + função ExtraFilterOk() chamada no início de OpenBuyPosition/OpenSellPosition;",
               "  • InpXFixSellMgmt: break-even e trailing também para vendas (dentro de ManageOpenPositions).", "  • filtros/correções LIGADOS nesta variante: " + (", ".join(xs) if xs else "nenhum (ficam desligados por padrão)")]
         ai = self.st["ai"]
