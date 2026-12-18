@@ -1,5 +1,5 @@
 """Servidor local: painel web em tempo real. Uso: python server.py [porta]   ->  http://localhost:8765"""
-import json, sys, os, threading, time
+import gzip, json, sys, os, threading, time
 for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"): os.environ.setdefault(_v, "1")      # 1 thread por processo: evita varios processos brigando pelos mesmos nucleos
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -30,26 +30,33 @@ MR = {"job": None, "resume": False}      # aprimorar meu robo: um trabalho por v
 def mr_start(body):
     import meurobo, meurobo_core as mc
     j = MR["job"]
-    if j and not j.st["done"]: return {"erro": "já existe um aprimoramento rodando"}
+    if (j and not j.st["done"]) or MR.get("starting"): return {"erro": "já existe um aprimoramento rodando (ou iniciando)"}
     mq = mc.read_text(base64.b64decode(body.get("mq5", ""))); sx = mc.read_text(base64.b64decode(body["set"])) if body.get("set") else ""
     if "input" not in mq or "OnTick" not in mq: return {"erro": "o arquivo .mq5 não parece um Expert Advisor (faltam inputs/OnTick)"}
     num = lambda k, d, lo, hi: min(hi, max(lo, float(body.get(k, d) or d)))
     cfg = dict(goal=num("goal", 30, 0.1, 100000), bank=num("bank", 1000, 50, 1000000), minutes=num("minutes", 30, 1, 1440), cores=int(num("cores", 2, 1, NCPU)), chart_tf=int(num("chart_tf", 15, 5, 60)), max_dd=num("max_dd", 25, 5, 90),
                haircut=num("haircut", 0.5, 0.05, 1), min_days=num("min_days", 0.30, 0, 1), min_months=num("min_months", 0.70, 0, 1))
-    job = meurobo.Job(mq, sx, body.get("name") or "MeuRobo", cfg, log=lambda m: print("[meurobo]", m, flush=True))
-    MR["job"] = job; MR["resume"] = bool(body.get("pause_factory", True)) and not F.paused
-    if MR["resume"]: F.paused = True
-    job.start()
-    def watch():
-        while not job.st["done"]: time.sleep(2)
-        if MR["resume"]: F.paused = False
-    threading.Thread(target=watch, daemon=True).start()
-    return {"ok": True, "cores": cfg["cores"], "params": len(job.space)}
+    MR["starting"] = True; MR["err"] = ""
+    def go():      # preparar o robô (compilar o emulador etc.) demora: roda em segundo plano para o clique responder na hora (o túnel grátis desiste de respostas lentas)
+        try:
+            job = meurobo.Job(mq, sx, body.get("name") or "MeuRobo", cfg, log=lambda m: print("[meurobo]", m, flush=True))
+            MR["job"] = job; MR["resume"] = bool(body.get("pause_factory", True)) and not F.paused
+            if MR["resume"]: F.paused = True
+            job.start()
+            def watch():
+                while not job.st["done"]: time.sleep(2)
+                if MR["resume"]: F.paused = False
+            threading.Thread(target=watch, daemon=True).start()
+        except Exception as e: MR["err"] = repr(e); print("[meurobo] falha ao iniciar:", repr(e), flush=True)
+        finally: MR["starting"] = False
+    threading.Thread(target=go, daemon=True).start()
+    return {"ok": True, "cores": cfg["cores"], "params": 0}
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ctype="application/json"):
         b = body if isinstance(body, bytes) else body.encode("utf-8"); self.send_response(code); self.send_header("Content-Type", ctype + "; charset=utf-8")
+        if len(b) > 600 and "gzip" in self.headers.get("Accept-Encoding", ""): b = gzip.compress(b, 5); self.send_header("Content-Encoding", "gzip")      # 5-10x menos dados pelo tunel lento
         self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self):
         u = urlparse(self.path); q = parse_qs(u.query)
@@ -57,10 +64,11 @@ class H(BaseHTTPRequestHandler):
             ck = dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";") if "=" in c)
             if q.get("k", [""])[0] == TOKEN and u.path in ("/", "/index.html"):
                 b = open(os.path.join(HERE, "static", "index.html"), "rb").read(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
+                if "gzip" in self.headers.get("Accept-Encoding", ""): b = gzip.compress(b, 6); self.send_header("Content-Encoding", "gzip")
                 self.send_header("Set-Cookie", "fab=" + TOKEN + "; Path=/; HttpOnly; SameSite=None; Secure"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
             if ck.get("fab") != TOKEN and self.headers.get("X-Fab", "") != TOKEN and q.get("k", [""])[0] != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path == "/api/mr/state":
-            j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "nenhum"}, default=str))
+            j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "iniciando" if MR.get("starting") else ("erro: " + MR["err"] if MR.get("err") else "nenhum")}, default=str))
         if u.path == "/api/mr/zip":
             j = MR["job"]; v = q.get("v", ["V1"])[0]; b = j.zips.get(v) if j else None
             if not b: return self.send(404, '{"erro":"arquivo ainda não existe"}')

@@ -237,7 +237,7 @@ function mrB64(f){return new Promise(r=>{const fr=new FileReader();fr.onload=()=
 async function mrStart(){const m=document.getElementById('mr-mq5').files[0],s=document.getElementById('mr-set').files[0],g=id=>document.getElementById(id);const msg=g('mr-msg');
  if(!m){msg.textContent='escolha o arquivo .mq5';return}msg.textContent='enviando…';
  const body={mq5:await mrB64(m),set:s?await mrB64(s):'',name:g('mr-name').value,goal:g('mr-goal').value,bank:g('mr-bank').value,minutes:g('mr-min').value,cores:g('mr-cores').value,chart_tf:g('mr-tf').value,max_dd:g('mr-dd').value,haircut:g('mr-hc').value,pause_factory:g('mr-pause').checked};
- try{const r=await fetch('/api/mr/start',{method:'POST',body:JSON.stringify(body)});const j=await r.json();msg.textContent=j.erro?('erro: '+j.erro):('iniciado ('+j.params+' parâmetros em busca)');mrPoll()}catch(e){msg.textContent='falha: '+e}}
+ try{const r=await fetch('/api/mr/start',{method:'POST',body:JSON.stringify(body)});const j=await r.json();msg.textContent=j.erro?('erro: '+j.erro):'iniciando… (preparando o robô, leva até 1 min; acompanhe abaixo)';mrPoll()}catch(e){msg.textContent='falha de rede: '+e+' — o painel confere abaixo se começou mesmo';setTimeout(mrPoll,3000)}}
 const mrf=(x,d=2)=>x==null?'-':(+x).toFixed(d);
 function mrRow(t,m){return m?`<tr><td>${t}</td><td>${mrf(m.net,0)}</td><td>${mrf(m.daily)}</td><td>${mrf(m.daily_pct,3)}%</td><td>${mrf(m.pf)}</td><td>${mrf(m.dd,1)}%</td><td>${mrf(m.mpos*100,0)}%</td><td>${mrf(m.dpos*100,0)}%</td><td>${m.n}</td><td>${m.ruined?'<span class=no>quebrou</span>':''}</td></tr>`:''}
 async function mrPoll(){clearTimeout(mrT);if(document.getElementById('mr').style.display!=='block')return;
