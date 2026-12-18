@@ -18,7 +18,9 @@ KEYS = ["InpSLTpMult", "InpBasketStopPct", "InpDailyLossStopPct", "InpMaxLotAbs"
         "InpBBPeriod", "InpBBDeviation", "InpUseCapitalGrowth", "InpBaseCapital", "InpGrowthFactor", "InpCompoundProfits", "InpMaxLotMultiplier", "InpGridStep", "InpMaxPositions",
         "InpTakeProfit", "InpUseDynamicGrid", "InpRiskPercent", "InpUseMartingale", "InpMartingaleMultiplier", "InpUsePartialClose", "InpUseTrailingStop", "InpTrailingStart",
         "InpTrailingStep", "InpUseBreakEven", "InpBreakEvenStart", "InpBreakEvenProfit", "InpUseSpreadFilter", "InpMaxSpread", "InpUseVolatilityFilter", "InpVolatilityPeriod",
-        "InpMinVolatility", "InpAvoidNews", "InpAIControlsLotSize"]
+        "InpMinVolatility", "InpAvoidNews", "InpAIControlsLotSize",
+        "InpXUseEMA", "InpXEMAPeriod", "InpXUseADX", "InpXADXPeriod", "InpXADXMin", "InpXUseHours", "InpXHourStart", "InpXHourEnd", "InpXUseATRMax", "InpXATRMax", "InpXFixSellMgmt"]
+XDEF = dict(InpXUseEMA=False, InpXEMAPeriod=200, InpXUseADX=False, InpXADXPeriod=14, InpXADXMin=20.0, InpXUseHours=False, InpXHourStart=7, InpXHourEnd=20, InpXUseATRMax=False, InpXATRMax=8.0, InpXFixSellMgmt=False)
 for _n, _k in enumerate(KEYS): globals()["I_" + _k[3:]] = _n
 NP = len(KEYS)
 NEWS_H = np.array([8, 10, 14], dtype=np.int64)      # horas de InpNewsHours ("8:30,10:00,14:30")
@@ -116,7 +118,37 @@ def ind_atr(p):
     T = tfdata(15); c = T["cC"]; pc = np.concatenate([[c[0]], c[:-1]]); tr = np.maximum(T["cH"] - T["cL"], np.maximum(np.abs(T["cH"] - pc), np.abs(T["cL"] - pc))); a = pd.Series(tr).rolling(p).mean().values
     kk = T["gi"] - 1; ok = kk >= p + 1; k = np.where(ok, kk, 0); return np.where(ok, a[k], np.nan)
 
+@lru_cache(maxsize=16)
+def ind_ema(p):
+    p = max(int(p), 2)
+    """EMA(p) do M15 no ultimo candle FECHADO (shift 1), como o EA injetado le"""
+    T = tfdata(15); e = pd.Series(T["cC"]).ewm(span=p, adjust=False).mean().values; kk = T["gi"] - 1; ok = kk >= p; return np.where(ok, e[np.where(ok, kk, 0)], np.nan)
+
+@lru_cache(maxsize=16)
+def ind_adx(p):
+    p = max(int(p), 2)
+    """ADX(p) de Wilder no M15, ultimo candle fechado (aproxima o iADX do MT5)"""
+    T = tfdata(15); h, l, c = T["cH"], T["cL"], T["cC"]; up = np.diff(h, prepend=h[0]); dn = -np.diff(l, prepend=l[0]); pdm = np.where((up > dn) & (up > 0), up, 0.0); mdm = np.where((dn > up) & (dn > 0), dn, 0.0)
+    pc = np.concatenate([[c[0]], c[:-1]]); tr = np.maximum(h - l, np.maximum(np.abs(h - pc), np.abs(l - pc))); w = lambda x: pd.Series(x).ewm(alpha=1 / p, adjust=False).mean().values
+    atr = w(tr); pdi = 100 * w(pdm) / np.maximum(atr, 1e-12); mdi = 100 * w(mdm) / np.maximum(atr, 1e-12); dx = 100 * np.abs(pdi - mdi) / np.maximum(pdi + mdi, 1e-12); a = w(dx)
+    kk = T["gi"] - 1; ok = kk >= 3 * p; return np.where(ok, a[np.where(ok, kk, 0)], np.nan)
+
 # ------------------------------------------------------------------ kernel
+@njit(cache=True)
+def _xok(i, dr, P, C, hr, ema, adx, atr):
+    """filtros extras injetados no EA (ExtraFilterOk): janela de horas, EMA M15, ADX M15, ATR maximo"""
+    if P[I_XUseHours] > 0.5:
+        a = int(P[I_XHourStart]); b = int(P[I_XHourEnd]); h = hr[i]
+        if a <= b:
+            if h < a or h >= b: return False
+        elif h < a and h >= b: return False
+    if P[I_XUseEMA] > 0.5 and not np.isnan(ema[i]):
+        if dr == 1 and C[i] <= ema[i]: return False
+        if dr == -1 and C[i] >= ema[i]: return False
+    if P[I_XUseADX] > 0.5 and not np.isnan(adx[i]) and adx[i] < P[I_XADXMin]: return False
+    if P[I_XUseATRMax] > 0.5 and P[I_UseVolatilityFilter] > 0.5 and not np.isnan(atr[i]) and atr[i] > P[I_XATRMax]: return False
+    return True
+
 @njit(cache=True)
 def _cget(s, i, gi, cO, cH, cL, cC, cV, fo, fh, fl, C, fv):
     if s == 0: return fo[i], fh[i], fl[i], C[i], fv[i]
@@ -310,7 +342,7 @@ def _closeset(which, bid, ask, n, pd_, pe, pl, psl, ptp, ptb, trb, trp, trl, tre
     return n, nt, tot
 
 @njit(cache=True)
-def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, fv, rsi, macd, msig, bbU, bbM, bbL, atr, P, bank, sm, slip, nh, nm, tfsec):
+def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, fv, rsi, macd, msig, bbU, bbM, bbL, atr, ema, adx, P, bank, sm, slip, nh, nm, tfsec):
     NPOS = 64; pd_ = np.zeros(NPOS, np.int64); pe = np.zeros(NPOS); pl = np.zeros(NPOS); psl = np.zeros(NPOS); ptp = np.zeros(NPOS); ptb = np.zeros(NPOS, np.int64); n = 0
     CAP = 400000; trb = np.zeros(CAP, np.int64); trp = np.zeros(CAP); trl = np.zeros(CAP); tre = np.zeros(CAP, np.int64); nt = 0
     eq = np.zeros(hi - lo); bal = bank; pt = 0.01
@@ -391,6 +423,14 @@ def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, 
                 if P[I_UseTrailingStop] > 0.5 and ppnt >= P[I_TrailingStart]:
                     ns = best - P[I_TrailingStep] * pt
                     if ns > psl[j] and ns > pe[j]: psl[j] = ns
+            elif P[I_XFixSellMgmt] > 0.5:
+                ppnt = (pe[j] - (L[i] + sp)) / pt
+                if P[I_UseBreakEven] > 0.5 and ppnt >= P[I_BreakEvenStart]:
+                    ns = pe[j] - P[I_BreakEvenProfit] * pt
+                    if psl[j] > ns: psl[j] = ns
+                if P[I_UseTrailingStop] > 0.5 and ppnt >= P[I_TrailingStart]:
+                    ns = (L[i] + sp) + P[I_TrailingStep] * pt
+                    if ns < psl[j] and ns < pe[j]: psl[j] = ns
             if P[I_UsePartialClose] > 0.5:
                 bprice = H[i] - slip if pd_[j] == 1 else 0.0
                 prof = (bprice - pe[j]) * pl[j] * 100.0 if pd_[j] == 1 else (pe[j] - ask) * pl[j] * 100.0
@@ -413,7 +453,7 @@ def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, 
                     if rev:
                         if P[I_CloseOppositePositions] > 0.5:
                             n, nt, pn = _closeset(-dr, bid, ask, n, pd_, pe, pl, psl, ptp, ptb, trb, trp, trl, tre, nt, i); bal += pn
-                        if P[I_OpenReversePosition] > 0.5 and n < NPOS:
+                        if P[I_OpenReversePosition] > 0.5 and n < NPOS and _xok(i, dr, P, C, hr, ema, adx, atr):
                             cnt = 0
                             for j in range(n):
                                 if pd_[j] == dr: cnt += 1
@@ -432,7 +472,9 @@ def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, 
             if P[I_UseBreakoutSystem] > 0.5:
                 occ, alw, dr, pts, sc = _breakout(i, P, tfsec, lastbo, gi, cO, cH, cL, cC, cV, fo, fh, fl, C, fv)
                 if occ and alw and ((dr == 1 and P[I_AllowBuyTrades] > 0.5) or (dr == -1 and P[I_AllowSellTrades] > 0.5)):
-                    lastbo = i; lt = _lot(P, bal, capmult, dynGrid, 0)
+                    lastbo = i
+                    if not _xok(i, dr, P, C, hr, ema, adx, atr): continue
+                    lt = _lot(P, bal, capmult, dynGrid, 0)
                     if dr == 1: pe[0] = ask; ptp[0] = ask + dynTP * pt; psl[0] = ask - P[I_SLTpMult] * dynTP * pt
                     else: pe[0] = bid; ptp[0] = bid - dynTP * pt; psl[0] = bid + P[I_SLTpMult] * dynTP * pt
                     pd_[0] = dr; pl[0] = lt; ptb[0] = i; n = 1; lastEntry = pe[0]; continue
@@ -443,7 +485,7 @@ def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, 
                 dr = 0
                 if ab and P[I_AllowBuyTrades] > 0.5: dr = 1
                 elif asl and P[I_AllowSellTrades] > 0.5: dr = -1
-                if dr != 0:
+                if dr != 0 and _xok(i, dr, P, C, hr, ema, adx, atr):
                     lt = _lot(P, bal, capmult, dynGrid, 0)
                     if dr == 1: pe[0] = ask; ptp[0] = ask + dynTP * pt; psl[0] = ask - P[I_SLTpMult] * dynTP * pt
                     else: pe[0] = bid; ptp[0] = bid - dynTP * pt; psl[0] = bid + P[I_SLTpMult] * dynTP * pt
@@ -456,7 +498,7 @@ def sim(lo, hi, O, H, L, C, S, hr, mi, day, gi, cO, cH, cL, cC, cV, fo, fh, fl, 
             if lastEntry - ask >= dynGrid * pt:
                 ok = True
                 if P[I_UseCandleAnalysis] > 0.5: ok = _candle(i, P, gi, cO, cH, cL, cC, cV, fo, fh, fl, C, fv)[0]
-                if ok and _techscore(i, P, C, rsi, macd, msig, bbU, bbM, bbL, atr) >= 50:
+                if ok and _xok(i, 1, P, C, hr, ema, adx, atr) and _techscore(i, P, C, rsi, macd, msig, bbU, bbM, bbL, atr) >= 50:
                     lt = _lot(P, bal, capmult, dynGrid, nb)
                     pe[n] = ask; ptp[n] = ask + dynTP * pt; psl[n] = ask - P[I_SLTpMult] * dynTP * pt; pd_[n] = 1; pl[n] = lt; ptb[n] = i; n += 1; lastEntry = ask
     return eq, trb[:nt], trp[:nt], trl[:nt], tre[:nt], ruined
@@ -468,7 +510,7 @@ def run(par_or_vec, lo, hi, bank=1000.0, stress=0.0, chart_tf=15, with_trades=Fa
     tf = int(P[I_CandleTimeframe]); T = tfdata(tf); rsi = ind_rsi(int(P[I_RSIPeriod])); macd, msig = ind_macd(); bu, bm, bl = ind_bb(int(P[I_BBPeriod]), float(P[I_BBDeviation])); atr = ind_atr(int(P[I_VolatilityPeriod]))
     nh = 3; nm = np.array([30, 0, 30], dtype=np.int64)      # "8:30,10:00,14:30" (o EA so compara a hora cheia e |minuto-alvo|<30)
     eq, trb, trp, trl, tre, ruined = sim(lo, hi, B["O"], B["H"], B["L"], B["C"], B["S"], B["hr"], B["mi"], B["day"], T["gi"], T["cO"], T["cH"], T["cL"], T["cC"], T["cV"], T["fo"], T["fh"], T["fl"], T["fv"],
-                                         rsi, macd, msig, bu, bm, bl, atr, P, float(bank), 1.0 + stress, 0.05 * stress, nh, nm, tf * 60)
+                                         rsi, macd, msig, bu, bm, bl, atr, ind_ema(int(P[I_XEMAPeriod])), ind_adx(int(P[I_XADXPeriod])), P, float(bank), 1.0 + stress, 0.05 * stress, nh, nm, tf * 60)
     return metrics(eq, trb, trp, trl, lo, hi, bank, ruined, with_trades)
 
 def metrics(eq, trb, trp, trl, lo, hi, bank, ruined, with_trades=False):

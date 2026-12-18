@@ -21,6 +21,8 @@ SPACE = {
     "InpUseCapitalGrowth": (0, 1, "b"), "InpGrowthFactor": (0.5, 1.5, "f"), "InpMaxLotMultiplier": (1.0, 20.0, "f"), "InpAIControlsLotSize": (0, 1, "b"), "InpRiskPercent": (0.5, 5.0, "f"),
     "InpGridStep": (10.0, 300.0, "f"), "InpMaxPositions": (1, 10, "i"), "InpTakeProfit": (30.0, 600.0, "f"), "InpUseDynamicGrid": (0, 1, "b"),
     "InpUsePartialClose": (0, 1, "b"), "InpUseTrailingStop": (0, 1, "b"), "InpTrailingStart": (20.0, 300.0, "f"), "InpTrailingStep": (10.0, 200.0, "f"),
+    "InpXUseEMA": (0, 1, "b"), "InpXEMAPeriod": (20, 400, "i"), "InpXUseADX": (0, 1, "b"), "InpXADXPeriod": (7, 30, "i"), "InpXADXMin": (10.0, 40.0, "f"), "InpXUseHours": (0, 1, "b"),
+    "InpXHourStart": (0, 23, "i"), "InpXHourEnd": (1, 24, "i"), "InpXUseATRMax": (0, 1, "b"), "InpXATRMax": (2.0, 20.0, "f"), "InpXFixSellMgmt": (0, 1, "b"),
     "InpUseBreakEven": (0, 1, "b"), "InpBreakEvenStart": (20.0, 300.0, "f"), "InpBreakEvenProfit": (0.0, 100.0, "f"), "InpMaxSpread": (20, 100, "i"), "InpAvoidNews": (0, 1, "b"),
 }
 LABEL = {"InpAIControlsLotSize": "IA controla o lote (sem IA => lote mínimo)", "InpSLTpMult": "Stop = X × TP", "InpTakeProfit": "Take Profit (pts)", "InpGridStep": "Distância do grid (pts)"}
@@ -62,16 +64,160 @@ def neighbor(par, rng, space, amp=0.15):
         v = float(p[nm]); p[nm] = clamp(nm, v * (1 + rng.uniform(-amp, amp)) if abs(v) > 1e-9 else v)
     return p
 
+XINPUTS = """input group "=== FILTROS EXTRAS (adicionados pelo aprimorador) ==="
+input bool     InpXUseEMA = false;                   // Filtro EMA M15 (compra so acima, venda so abaixo)
+input int      InpXEMAPeriod = 200;                  // Periodo da EMA
+input bool     InpXUseADX = false;                   // Filtro ADX M15 (so opera com tendencia)
+input int      InpXADXPeriod = 14;                   // Periodo do ADX
+input double   InpXADXMin = 20.0;                    // ADX minimo
+input bool     InpXUseHours = false;                 // Janela de horario (hora do servidor)
+input int      InpXHourStart = 7;                    // Hora inicial
+input int      InpXHourEnd = 20;                     // Hora final (exclusiva)
+input bool     InpXUseATRMax = false;                // Bloqueia entrada se ATR M15 > maximo (precisa do filtro de volatilidade ligado)
+input double   InpXATRMax = 8.0;                     // ATR maximo (em preco)
+input bool     InpXFixSellMgmt = false;              // Break-even e trailing tambem para VENDAS (correcao)"""
+XFUNC = """int g_xEma = INVALID_HANDLE, g_xAdx = INVALID_HANDLE;
+
+//+------------------------------------------------------------------+
+//| FILTROS EXTRAS (aprimorador): true = pode abrir a posicao         |
+//+------------------------------------------------------------------+
+bool ExtraFilterOk(bool isBuy)
+{
+    MqlDateTime dt; TimeToStruct(TimeCurrent(), dt);
+    if(InpXUseHours)
+    {
+        if(InpXHourStart <= InpXHourEnd) { if(dt.hour < InpXHourStart || dt.hour >= InpXHourEnd) return false; }
+        else { if(dt.hour < InpXHourStart && dt.hour >= InpXHourEnd) return false; }
+    }
+    if(InpXUseEMA && g_xEma != INVALID_HANDLE)
+    {
+        double e[1];
+        if(CopyBuffer(g_xEma, 0, 1, 1, e) > 0)
+        {
+            double px = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+            if(isBuy && px <= e[0]) return false;
+            if(!isBuy && px >= e[0]) return false;
+        }
+    }
+    if(InpXUseADX && g_xAdx != INVALID_HANDLE)
+    {
+        double a[1];
+        if(CopyBuffer(g_xAdx, 0, 1, 1, a) > 0 && a[0] < InpXADXMin) return false;
+    }
+    if(InpXUseATRMax && atrHandle != INVALID_HANDLE)
+    {
+        double t[1];
+        if(CopyBuffer(atrHandle, 0, 1, 1, t) > 0 && t[0] > InpXATRMax) return false;
+    }
+    return true;
+}
+"""
+XINIT = """    if(InpXUseEMA) g_xEma = iMA(_Symbol, PERIOD_M15, InpXEMAPeriod, 0, MODE_EMA, PRICE_CLOSE);
+    if(InpXUseADX) g_xAdx = iADX(_Symbol, PERIOD_M15, InpXADXPeriod);"""
+XSELL = """        if(InpXFixSellMgmt && PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_SELL)
+        {
+            double askp = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+            double ppS = (openPrice - askp) / point;
+            if(InpUseBreakEven && ppS >= InpBreakEvenStart)
+            {
+                double nsB = openPrice - (InpBreakEvenProfit * point);
+                if(currentSL == 0.0 || currentSL > nsB) trade.PositionModify(ticket, nsB, currentTP);
+            }
+            if(InpUseTrailingStop && ppS >= InpTrailingStart)
+            {
+                double nsT = askp + (InpTrailingStep * point);
+                if((currentSL == 0.0 || nsT < currentSL) && nsT < openPrice) trade.PositionModify(ticket, nsT, currentTP);
+            }
+        }"""
+
+def inject_code(txt):
+    """injeta os filtros extras no .mq5 (so adiciona codigo; nada do original e removido). Devolve (texto, ok, avisos)"""
+    import re as _re
+    eol = "\r\n" if "\r\n" in txt else "\n"; fx = lambda t: t.replace("\r\n", "\n").replace("\n", eol); w = []
+    if "ExtraFilterOk" in txt: return txt, True, ["o arquivo já tem os filtros extras"]
+    m = _re.search(r"^[ \t]*input[ \t]+string[ \t]+InpNewsHours[^\r\n]*", txt, _re.M)
+    if not m: return txt, False, ["não achei a linha InpNewsHours para inserir os inputs"]
+    txt = txt[:m.end()] + eol + eol + fx(XINPUTS) + txt[m.end():]
+    m = _re.search(r"^[ \t]*int[ \t]+OnInit[ \t]*\(", txt, _re.M)
+    if not m: return txt, False, ["não achei OnInit"]
+    txt = txt[:m.start()] + fx(XFUNC) + eol + txt[m.start():]
+    m = _re.search(r"^[ \t]*trade\.SetExpertMagicNumber\(InpMagicNumber\);[^\r\n]*", txt, _re.M)
+    if not m: return txt, False, ["não achei SetExpertMagicNumber"]
+    txt = txt[:m.end()] + eol + fx(XINIT) + txt[m.end():]
+    for fn, arg in (("OpenBuyPosition", "true"), ("OpenSellPosition", "false")):
+        m = _re.search(r"void[ \t]+" + fn + r"[ \t]*\([ \t]*\)[ \t\r\n]*\{", txt)
+        if not m: return txt, False, [f"não achei {fn}"]
+        txt = txt[:m.end()] + eol + f"    if(!ExtraFilterOk({arg})) return;" + txt[m.end():]
+    m = _re.search(r"^[ \t]*double[ \t]+profitPoints[ \t]*=[ \t]*\(bid[ \t]*-[ \t]*openPrice\)[ \t]*/[ \t]*point;[^\r\n]*", txt, _re.M)
+    if m: txt = txt[:m.end()] + eol + fx(XSELL) + txt[m.end():]
+    else: w.append("não achei o cálculo de profitPoints: a correção das vendas não foi injetada")
+    return txt, True, w
+
+# ------------------------------------------------------------------ IAs (Claude e Gemini sugerem mudancas; tudo passa pelo MESMO funil)
+def ai_providers():
+    p = []
+    if os.environ.get("ANTHROPIC_API_KEY"): p.append("Claude")
+    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"): p.append("Gemini")
+    return p
+
+def ai_call(prov, prompt):
+    import urllib.request
+    if prov == "Claude":
+        req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
+                                     data=json.dumps({"model": os.environ.get("LLM_MODEL", "claude-sonnet-5-5"), "max_tokens": 3000, "messages": [{"role": "user", "content": prompt}]}).encode())
+        return json.loads(urllib.request.urlopen(req, timeout=90).read())["content"][0]["text"]
+    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"); mdl = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent", method="POST", headers={"x-goog-api-key": key, "content-type": "application/json"},
+                                 data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.9}}).encode())
+    return json.loads(urllib.request.urlopen(req, timeout=90).read())["candidates"][0]["content"]["parts"][0]["text"]
+
+def ai_prompt(job, n):
+    sp = {k: ([lo, hi] if kd not in ("b",) else "bool") for k, (lo, hi, kd) in job.space.items()}; e = job.elite[:1]
+    cur = {k: v for k, v in (e[0]["par"] if e else job.par).items() if k in job.space}; m = (e[0]["m"] if e else job.base_m["tv"]); bm = job.base_m["tv"]
+    f = lambda m: {k: round(m[k], 2) for k in ("net", "daily", "pf", "dd", "mpos", "dpos", "fpos", "n") if k in m}
+    last = job.st["cands"][-1]["stages"] if job.st["cands"] else []; fails = [x[0] for x in last if not x[1]]
+    return (f"Você é especialista em robôs de trading para XAUUSD (ouro). Estou aprimorando um EA MQL5 de grid/rompimento (compra no pullback, SL=X*TP, break-even, trailing, reversão por rompimento, análise de velas M15, RSI/MACD/Bollinger). "
+            f"Há filtros extras opcionais: EMA M15 (tendência), ADX M15, janela de horário, ATR máximo, e correção de break-even/trailing para vendas. Limite de queda {job.cfg['max_dd']}%, banca US${job.cfg['bank']:.0f}.\n"
+            f"Resultado do robô original no emulador (2022-2026): {json.dumps(f(bm))}. Melhor configuração atual: {json.dumps(f(m))}. Etapas em que os últimos candidatos falharam: {fails}.\n"
+            f"Parâmetros ajustáveis e faixas: {json.dumps(sp)}.\nConfiguração atual: {json.dumps(cur, default=str)}.\n"
+            f"Proponha {n} variações DIFERENTES e criativas (mude entre 2 e 8 parâmetros cada), pensando no que torna o ouro operável: sessão de Londres/NY, tendência, volatilidade, tamanho de stop vs take, lote. "
+            f"Responda SOMENTE um JSON: lista de objetos {{\"why\": \"motivo em até 100 caracteres\", \"set\": {{\"NomeDoParametro\": valor}}}}. Use só os nomes listados; booleanos true/false.")
+
+def ai_parse(txt, job):
+    out = []
+    try: arr = json.loads(txt[txt.index("["):txt.rindex("]") + 1])
+    except Exception: return out
+    for o in arr:
+        try:
+            st = {k: v for k, v in o.get("set", {}).items() if k in job.space}
+            if st: out.append((str(o.get("why", ""))[:120], {k: clamp(k, v) for k, v in st.items()}))
+        except Exception: continue
+    return out
+
 # ------------------------------------------------------------------ workers (processos)
 def _winit():
     mc.base(); par = {k: 0 for k in mc.KEYS}; par.update(InpCandleTimeframe=15, InpCandlesToAnalyze=10, InpResistancePeriod=20, InpBreakoutConfirmBars=2, InpRSIPeriod=14, InpBBPeriod=20, InpBBDeviation=2.0,
                                                            InpVolatilityPeriod=20, InpBaseCapital=1000.0, InpMaxPositions=3, InpMaxLotAbs=0.5, InpLotSize=0.01, InpTakeProfit=80.0, InpGridStep=30.0)
     mc.run(par, 0, 3000)
 
+def mc_lite(x, seed=7):
+    """Monte Carlo rapido sobre o resultado de cada operacao: devolve quantos dos 3 testes passam"""
+    x = np.asarray(x, float)
+    if len(x) < 30: return 0
+    rs = np.random.default_rng(seed); n = 0; k = max(1, int(len(x) * 0.05))
+    n += float(np.sort(x)[:-k].sum()) > 0
+    n += float(np.percentile([x[rs.random(len(x)) > 0.10].sum() for _ in range(100)], 5)) > 0
+    dd = [float((np.maximum.accumulate(c) - c).max()) for c in (np.concatenate([[0.0], np.cumsum(rs.permutation(x))]) for _ in range(100))]
+    n += float(x.sum()) > 0 and float(x.sum()) >= float(np.percentile(dd, 95)); return int(n)
+
 def w_run(a):
     par, lo, hi, bank, stress, tr = a
     try:
-        m = mc.run(par, lo, hi, bank=bank, stress=stress, with_trades=tr)
+        m = mc.run(par, lo, hi, bank=bank, stress=stress, with_trades=True)
+        if m.get("ok"):
+            m["mcn"] = mc_lite(m["trades"])
+            if not tr:
+                for k_ in ("trades", "eq_day", "day_ids"): m.pop(k_, None)
         return m
     except Exception as e: return dict(ok=False, err=repr(e))
 
@@ -81,7 +227,7 @@ def score(m, cfg):
     if m["ruined"]: return -500.0 * (2.0 - m["alive"])
     if m["n"] < cfg["min_trades"]: return -50.0 + min(m["daily"], 0)
     if m["daily"] <= 0: return m["daily"]
-    cons = min(1.0, m["mpos"] / max(cfg["min_months"], 1e-9)) ** 2 * min(1.0, m["dpos"] / max(cfg["min_days"], 1e-9)) * (m["fpos"] / 4.0); dd = 1.0 + max(0.0, m["dd"] - 12.0) / 12.0
+    cons = min(1.0, m["mpos"] / max(cfg["min_months"], 1e-9)) ** 3 * min(1.0, m["dpos"] / max(cfg["min_days"], 1e-9)) * (m["fpos"] / 4.0) * (0.3 + 0.7 * m.get("mcn", 0) / 3.0); dd = 1.0 + max(0.0, m["dd"] - 12.0) / 12.0
     s = m["daily"] * cons / dd
     return s - 5.0 if m["dd"] > cfg["max_dd"] else s
 
@@ -100,13 +246,18 @@ class Job:
         self.mq5 = mq5; self.setx = setx or ""; self.name = re.sub(r"[^A-Za-z0-9_.-]+", "_", name or "MeuRobo")[:40] or "MeuRobo"; self.cfg = dict(DEF); self.cfg.update(cfg or {})
         mq = mc.parse_mq5(mq5); sp = mc.parse_set(self.setx); self.par = dict(mq); self.par.update(sp); self.cfg_tf = int(self.cfg["chart_tf"])
         self.par["InpCandleTimeframe"] = mc.tf_minutes(sp.get("InpCandleTimeframe", mq.get("InpCandleTimeframe", "PERIOD_M15")), self.cfg_tf)
-        for k in mc.KEYS: self.par.setdefault(k, 0)
+        for k in mc.KEYS: self.par.setdefault(k, mc.XDEF.get(k, 0))
+        self.mq5x, okx, wx = inject_code(mq5); self.inj_warn = wx
+        if not okx: self.mq5x = mq5
         self.space = {k: v for k, v in SPACE.items() if k in self.par}
+        if not okx:
+            for k in [k for k in self.space if k.startswith("InpX")]: del self.space[k]
+        elif any("correção das vendas" in x for x in wx): self.space.pop("InpXFixSellMgmt", None)
         mx = self.cfg["bank"] / 100 * 0.05; self.space["InpMaxLotAbs"] = (0.01, max(0.01, round(mx, 2)), "f2"); self.space["InpLotSize"] = (0.01, min(0.10, max(0.01, round(mx, 2))), "f2")
         if self.par.get("InpUseMartingale"): pass      # martingale ja ligado pelo usuario: o sistema nao mexe
         self.logf = log; self.lock = threading.Lock(); self.stop = False; self.th = None; self.pool = None; self.t0 = 0.0
-        self.st = dict(status="criado", phase="", gen=0, evals=0, elapsed=0, best=None, baseline=None, level=None, days_level=self.cfg["min_days"], goal=self.cfg["goal"], cands=[], variants=[], log=[], done=False, zips={}, warn=[], minutes=self.cfg["minutes"], verdict="")
-        self.rng = random.Random(7); self.seen = set(); self.elite = []; self.piped = set(); self.B = mc.base(); self.zips = {}
+        self.st = dict(status="criado", phase="", gen=0, evals=0, elapsed=0, best=None, baseline=None, pair="XAUUSD (ouro) · M5 · velas reais HFM", level=None, days_level=self.cfg["min_days"], goal=self.cfg["goal"], cands=[], variants=[], log=[], done=False, zips={}, warn=list(wx) + ([] if okx else ["Não consegui injetar os filtros extras no seu .mq5 (estrutura diferente): só os valores serão otimizados."]), ai=dict(prov=[], proposed=0, entered=0, ideas=[]), minutes=self.cfg["minutes"], verdict="")
+        self.rng = random.Random(7); self.ai_q = []; self.ai_keys = {}; self.seen = set(); self.elite = []; self.piped = set(); self.B = mc.base(); self.zips = {}
 
     # ---- util
     def log(self, m):
@@ -142,9 +293,23 @@ class Job:
         if md.get("ok") and len(md["trades"]) >= 30:
             import engine
             mcx = engine.mc_checks(md["trades"])
+        extra = []
+        if md.get("ok") and md.get("eq_day") is not None and len(md["eq_day"]) > 200:
+            e = md["eq_day"]; w = 60; wins = [e[j + w] - e[j] > 0 for j in range(0, len(e) - w, 20)]; fr = float(np.mean(wins))
+            extra.append(("janelas rolantes de 60 dias: ≥ 65% no lucro", fr >= 0.65, f"{fr * 100:.0f}% das janelas"))
+            yr = (np.datetime64("1970-01-01") + md["day_ids"].astype("timedelta64[D]")).astype("datetime64[Y]").astype(int) + 1970; yp = []
+            for y in sorted(set(yr)):
+                ix = np.flatnonzero(yr == y)
+                if len(ix) > 60: yp.append(e[ix[-1]] - (e[ix[0] - 1] if ix[0] > 0 else c["bank"]) > 0)
+            extra.append(("cada ano civil no lucro (≥ 75% dos anos)", bool(yp) and np.mean(yp) >= 0.75, f"{int(sum(yp))}/{len(yp)} anos"))
+        offs = [int(self.B["dev"] * f) for f in (0.03, 0.08, 0.14, 0.20, 0.27, 0.35, 0.45, 0.55)]
+        ms_ = self.runs([(par, o, P["DEV"][1], 0.0, False) for o in offs]); sp_ = float(np.mean([x.get("ok") and x["net"] > 0 for x in ms_]))
+        extra.append(("início aleatório (8 datas de partida): ≥ 70% lucram", sp_ >= 0.70, f"{sp_ * 100:.0f}% lucram"))
+        s15 = self.runs([(par, *P["DEV"], 0.5, False)])[0]
+        extra.append(("custo +50% (spread×1.5): lucro > 0", s15["net"] > 0, f"US${s15['net']:+.0f}"))
         nb = [neighbor(par, self.rng, self.space) for _ in range(20)]; mn = self.runs([(q, *P["TV"], 0.0, False) for q in nb])
         pos = np.mean([x.get("ok") and x["net"] > 0 for x in mn]); med = float(np.median([x["daily"] for x in mn if x.get("ok")] or [0.0]))
-        rows = [(a, b, t) for a, b, t in mcx] + [("vizinhança: ≥70% dos parâmetros próximos lucram", pos >= 0.70, f"{pos * 100:.0f}% lucram"),
+        rows = [(a, b, t) for a, b, t in mcx] + extra + [("vizinhança: ≥70% dos parâmetros próximos lucram", pos >= 0.70, f"{pos * 100:.0f}% lucram"),
                                                   ("vizinhança: mediana ≥ 40% do resultado", med >= 0.4 * max(m_tv["daily"], 1e-9), f"US${med:.2f}/dia vs US${m_tv['daily']:.2f}"),
                                                   ("custo dobrado (spread×2 + deslize): lucro > 0", ms["net"] > 0, f"US${ms['net']:+.0f}")]
         add("ROBUSTEZ", rows)
@@ -156,6 +321,24 @@ class Job:
         verdict = "APROVADO" if stop is None else ("robusto, abaixo da meta atual" if passed_core else f"parou em {stop}")
         return dict(tag=tag, par=par, stages=stages, stopped=stop, verdict=verdict, est=est, tv=self.summ(m_tv), dev=self.summ(md), hold=self.summ(mh), key=pkey(par), robust=passed_core,
                     fails=fails, trades=md.get("trades"), eq_day=md.get("eq_day"), day_ids=md.get("day_ids"))
+
+    # ---- IAs
+    def ai_loop(self):
+        provs = ai_providers(); self.st["ai"]["prov"] = provs; k = 0
+        if not provs: return
+        self.log("IAs ligadas: " + ", ".join(provs) + " (sugerem mudanças; tudo passa pelo mesmo funil)")
+        while not self.stop and time.time() - self.t0 < self.cfg["minutes"] * 60 and not self.st["done"]:
+            time.sleep(25)
+            if not self.elite: continue
+            prov = provs[k % len(provs)]; k += 1
+            try:
+                ideas = ai_parse(ai_call(prov, ai_prompt(self, 6)), self)
+                with self.lock:
+                    for why, st in ideas:
+                        par = dict(self.elite[0]["par"] if self.rng.random() < 0.7 else self.rng.choice(self.elite[:20])["par"]); par.update(st); par = dict(par)
+                        self.ai_q.append((prov, why, par)); self.st["ai"]["proposed"] += 1
+                if ideas: self.log(f"{prov} sugeriu {len(ideas)} variações (ex.: {ideas[0][0]})")
+            except Exception as e: self.log(f"{prov}: falhou ({type(e).__name__}); sigo sem ela nesta rodada")
 
     # ---- busca
     def search(self):
@@ -171,9 +354,18 @@ class Job:
                 k = pkey(ch)
                 if k in self.seen: continue
                 self.seen.add(k); kids.append(ch)
+            with self.lock: ai_new, self.ai_q = self.ai_q, []
+            for prov, why, q in ai_new:
+                k = pkey(q)
+                if k not in self.seen: self.seen.add(k); kids.append(q); self.ai_keys[k] = (prov, why)
             res = self.runs([(q, *P["TV"], 0.0, False) for q in kids])
             for q, m in zip(kids, res):
                 if m.get("ok"): elite.append(dict(par=q, m=m, s=score(m, c), key=pkey(q), sig=sig(m)))
+            top10 = {e["key"] for e in sorted(elite, key=lambda e: -e["s"])[:10]}
+            for kk, (prov, why) in list(self.ai_keys.items()):
+                if kk in top10:
+                    with self.lock: self.st["ai"]["entered"] += 1; self.st["ai"]["ideas"] = (self.st["ai"]["ideas"] + [f"{prov}: {why}"])[-8:]
+                    self.log(f"💡 ideia da {prov} entrou no top 10: {why}"); del self.ai_keys[kk]
             elite.sort(key=lambda e: -e["s"]); un = {}; 
             for e in elite: un.setdefault(e.get("sig") or sig(e["m"]), e)      # parametros diferentes com o MESMO comportamento contam uma vez so
             elite = sorted(un.values(), key=lambda e: -e["s"])[:80]; self.elite = elite
@@ -187,11 +379,12 @@ class Job:
 
     def validate_round(self, elite, final=False):
         """roda o funil completo nos melhores ainda nao validados; devolve True se bateu a meta final"""
-        c = self.cfg; cnt = 0
-        for e in elite[:12]:
-            if self.stop or cnt >= (6 if final else 3): break
+        c = self.cfg; cnt = 0; near = 0
+        for e in elite[:60]:
+            if self.stop or cnt >= (3 if final else 3): break
             sg = sig(e["m"])
             if e["key"] in self.piped or sg in self.piped or e["s"] <= 0: continue
+            if not final and not all(r[1] for r in gate_tv(e["m"], c)): near += 1; continue      # so gasta o funil pesado em quem ja passa no desenvolvimento
             self.piped.add(e["key"]); self.piped.add(sg); cnt += 1
             self.log(f"validando candidato (US${e['m']['daily']:.2f}/dia na busca)…")
             r = self.pipeline(e["par"], e["m"], f"c{len(self.piped) // 2 + 1}"); self.allres.append(r)
@@ -206,6 +399,7 @@ class Job:
                     self.log(f"NÍVEL DA META SUBIU: US${lvl} → US${new}/dia (meta final US${c['goal']})")
                     if r["est"] >= c["goal"]: self.log("META FINAL ATINGIDA"); return True
             else: self.log(f"✘ candidato {r['tag']} {r['verdict']} — falhou: " + "; ".join(r["fails"])[:240])
+        if near and not final: self.log(f"{near} candidatos da elite ainda reprovam no desenvolvimento (continuo buscando; melhor: meses+ {elite[0]['m']['mpos'] * 100:.0f}%, dias+ {elite[0]['m']['dpos'] * 100:.0f}%, Monte Carlo {elite[0]['m'].get('mcn', 0)}/3)")
         return False
 
     # ---- fluxo
@@ -220,7 +414,7 @@ class Job:
             self.base_m = dict(tv=b[0], dev=b[2], hold=b[3]); self.st["baseline"] = {k: self.summ(v) for k, v in self.base_m.items()}
             bd = b[2]["daily"] * c["haircut"] if b[2].get("ok") else 0.0; self.st["level"] = round(min(c["goal"], max(0.5, bd * 1.5 if bd > 0 else 0.5)), 2)
             self.log(f"original: US${b[2]['daily']:+.2f}/dia no período todo · queda {b[2]['dd']:.1f}% · PF {b[2]['pf']:.2f} · {b[2]['n']} ops" + (" · QUEBROU a banca" if b[2]["ruined"] else ""))
-            self.st["status"] = "procurando melhorias"; self.search()
+            self.st["status"] = "procurando melhorias"; threading.Thread(target=self.ai_loop, daemon=True).start(); self.search()
             self.finish()
         except Exception as e:
             import traceback; self.log("ERRO: " + repr(e)); self.st["status"] = "erro: " + repr(e); self.logf(traceback.format_exc())
@@ -286,7 +480,7 @@ class Job:
             else: v = fmt(v)
             return m.group(1) + m.group(2) + m.group(3) + k + m.group(5) + v + m.group(7) + m.group(8)
         out = []
-        for ln in self.mq5.splitlines(True):
+        for ln in self.mq5x.splitlines(True):
             body = ln.rstrip("\r\n"); eol = ln[len(body):]; out.append((mc.INPUT_RE.sub(sub, body) if mc.INPUT_RE.match(body) else body) + eol)
         return "".join(out)
 
@@ -316,7 +510,12 @@ class Job:
         L += ["ETAPAS DO FUNIL", ""]
         for s, ok, t in r["stages"]: L.append(f"  {'✔' if ok else '✘'} {s}: {t}")
         L += ["", "O QUE MUDOU (nome · antes → depois)", ""] + [f"  {k}: {fmt(a) if a is not None else '-'} → {fmt(b)}" for k, a, b in ch]
-        L += ["", "OBSERVAÇÕES SOBRE O CÓDIGO DO SEU EA (eu NÃO alterei a lógica, só os valores padrão dos inputs)", "",
+        xs = [k for k in ("InpXUseEMA", "InpXUseADX", "InpXUseHours", "InpXUseATRMax", "InpXFixSellMgmt") if r["par"].get(k)]
+        L += ["", "MUDANÇAS NO CÓDIGO (.mq5): só ACRESCENTEI código; nada do original foi apagado", "  • novos inputs InpX* (filtros extras) + função ExtraFilterOk() chamada no início de OpenBuyPosition/OpenSellPosition;",
+              "  • InpXFixSellMgmt: break-even e trailing também para vendas (dentro de ManageOpenPositions).", "  • filtros/correções LIGADOS nesta variante: " + (", ".join(xs) if xs else "nenhum (ficam desligados por padrão)")]
+        ai = self.st["ai"]
+        if ai["prov"]: L += ["", f"IAs usadas na busca: {', '.join(ai['prov'])} · {ai['proposed']} sugestões · {ai['entered']} entraram no top 10"] + ["  💡 " + x for x in ai["ideas"]]
+        L += ["", "OBSERVAÇÕES SOBRE O CÓDIGO ORIGINAL DO SEU EA", "",
               " 1. InpAIControlsLotSize=true sem IA ligada: o multiplicador de lote da IA fica 0, então o lote cai para o mínimo (0.01) SEMPRE;",
               "    InpLotSize, crescimento de capital e InpRiskPercent só passam a valer com essa opção desligada (o sistema testou isso).",
               " 2. InpLotPercentOfBalance e 'currentLotSize' só aparecem no painel: não definem o lote das ordens.",
