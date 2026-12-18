@@ -3,6 +3,13 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Fábrica de Robôs XAUUSD M5 - ao vivo</title>
+<script>
+// token do link (?k=) vai junto em toda chamada (o iframe do Colab bloqueia cookies de terceiros)
+var FABK=(new URLSearchParams(location.search)).get('k')||sessionStorage.getItem('fabk')||'';if(FABK)try{sessionStorage.setItem('fabk',FABK)}catch(e){}
+(function(){const f=window.fetch;window.fetch=function(u,o){o=o||{};if(FABK){o.headers=Object.assign({},o.headers||{},{'X-Fab':FABK})}return f.call(this,u,o)}})();
+function kq(u){return FABK?u+(u.indexOf('?')>=0?'&':'?')+'k='+encodeURIComponent(FABK):u}
+var CONN={ok:0,fail:0,t:Date.now(),hist:[]};
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
 <style>
@@ -37,13 +44,21 @@ button,input{pointer-events:auto}
 #mr table{border-collapse:collapse;width:100%}#mr td,#mr th{border-bottom:1px solid #1e293b;padding:3px 6px;text-align:right;font-size:12px}#mr td:first-child,#mr th:first-child{text-align:left}
 #mr .ok{color:#6ee7b7}#mr .no{color:#fca5a5}#mr .bar{height:8px;background:#1e293b;border-radius:5px;overflow:hidden}#mr .bar i{display:block;height:100%;background:#38bdf8}
 #mr pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;max-height:170px;overflow:auto;margin:0}
+#conn{position:fixed;top:0;left:0;right:0;z-index:60;padding:6px 12px;font-size:12px;text-align:center;display:none;background:#7f1d1d;color:#fecaca}
+#conn.ok{background:#064e3b;color:#a7f3d0}
+.fr small{color:#64748b;margin-left:4px}.fr.bn span{color:#fbbf24;font-weight:700}
+.why{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}.why i{font-style:normal;background:#1e293b;border-radius:9px;padding:1px 7px;font-size:10px;color:#cbd5e1}.why i b{color:#fbbf24}
+#spark{width:100%;height:34px;display:block}
+#mr .st{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:8px 0}#mr .st div{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:6px 8px}#mr .st b{display:block;font:700 15px monospace;color:#38bdf8}#mr .st span{font-size:10px;color:#94a3b8}
+#mr .fl{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0}#mr .fl i{font-style:normal;border-radius:9px;padding:2px 8px;font-size:11px}#mr .fl .ok{background:#064e3b}#mr .fl .no{background:#7f1d1d}#mr .fl .na{background:#1e293b;color:#64748b}
 </style></head>
 <body>
 <canvas id="cv"></canvas>
 <button id="mrbtn" onclick="mrOpen()">🔧 Aprimorar meu robô</button>
+<div id="conn"></div>
 <div id="mr"><div class="w">
  <div style="display:flex;justify-content:space-between;align-items:center"><h1>🔧 Aprimorar meu robô</h1><button class="b b2" onclick="mrClose()">✕ fechar</button></div>
- <div class="warn">Envie o seu EA (.mq5) e as configurações que você usa (.set). O sistema emula o robô em velas M5 do HFM, procura parâmetros melhores e valida com Monte Carlo, vizinhança de parâmetros, custo dobrado e HOLDOUT (maio–nov/2026, nunca visto na busca). A meta diária sobe em escada. No fim você baixa o .mq5 com os valores novos, o .set, o relatório e a curva esperada. A lógica do seu código <b>não</b> é alterada: só os valores dos inputs.</div>
+ <div class="warn">Envie o seu EA (.mq5) e as configurações que você usa (.set). O sistema emula o robô em velas M5 do HFM, procura parâmetros melhores e valida com Monte Carlo, vizinhança de parâmetros, custo dobrado e HOLDOUT (maio–nov/2026, nunca visto na busca). A meta diária sobe em escada. No fim você baixa o .mq5 com os valores novos, o .set, o relatório e a curva esperada. O sistema também <b>acrescenta código</b> ao seu robô (filtros de EMA, ADX, horário, ATR, votação de 11 indicadores e correção de vendas), sem apagar nada do original, e usa Claude/Gemini para sugerir ideias.</div>
  <div class="box"><div class="row">
   <label>Robô (.mq5)<input type="file" id="mr-mq5" accept=".mq5,.txt"></label><label>Configurações (.set)<input type="file" id="mr-set" accept=".set,.txt"></label>
   <label>Nome<input id="mr-name" value="MeuRobo" style="width:150px"></label></div>
@@ -61,6 +76,7 @@ button,input{pointer-events:auto}
   <div><h1>FÁBRICA DE ROBÔS · XAUUSD M5</h1><span class="warn">dados reais HFM (MT5) · bancas US$100 a 1.000 · lotes 0,01 a 0,50 (testa todos e escolhe o melhor)</span></div>
   <div class="kpi"><b id="k-ger">0</b><span>robôs gerados</span></div>
   <div class="kpi"><b id="k-rate">0</b><span>por minuto</span></div>
+  <div class="kpi" style="width:110px"><canvas id="spark" width="220" height="68"></canvas><span>velocidade (últimos min)</span></div>
   <div class="kpi"><b id="k-mem" style="color:#34d399">0</b><span id="k-meml">já testados (memória)</span></div>
   <div class="kpi"><b id="k-cpu" style="color:#a78bfa">–</b><span id="k-cpul">CPU em uso</span></div>
   <div class="kpi"><b id="k-rob">0</b><span>passaram robustez</span></div>
@@ -75,7 +91,7 @@ button,input{pointer-events:auto}
  </div>
  <div class="left">
   <div class="g"><h2>Funil de filtros (acumulado)</h2><div class="fun" id="fun"></div>
-   <div style="margin-top:8px;border-top:1px solid #1e293b;padding-top:7px"><div class="warn" style="margin-bottom:4px">🏁 Passaram no HOLDOUT: <b id="holdn">0</b></div><div style="display:flex;gap:5px"><select id="holdsel" style="flex:1;min-width:0;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;font-size:11px;padding:4px"><option value="">(nenhum ainda)</option></select><button class="btn" id="holdbtn" onclick="var v=document.getElementById('holdsel').value;if(v)location.href='/api/ea?rid='+v">⬇ baixar</button></div></div></div>
+   <div style="margin-top:8px;border-top:1px solid #1e293b;padding-top:7px"><div class="warn" style="margin-bottom:4px">🏁 Passaram no HOLDOUT: <b id="holdn">0</b></div><div style="display:flex;gap:5px"><select id="holdsel" style="flex:1;min-width:0;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;font-size:11px;padding:4px"><option value="">(nenhum ainda)</option></select><button class="btn" id="holdbtn" onclick="var v=document.getElementById('holdsel').value;if(v)location.href=kq('/api/ea?rid='+v)">⬇ baixar</button></div></div></div>
   <div class="g"><h2>🧠 Aprendizado (horas e famílias que dão certo)</h2><div id="learn" class="warn" style="line-height:1.5">juntando dados…</div></div>
   <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>Robô selecionado <span class="warn">(clique num operador)</span></h2><div class="sel" id="sel">Clique em um operador na sala.</div></div>
  </div>
@@ -163,15 +179,16 @@ function applyState(st){
  state=st;const c=st.counts;
  document.getElementById('k-ger').textContent=c.gerados;document.getElementById('k-rate').textContent=st.rate;if(st.mem){document.getElementById('k-mem').textContent=st.mem.total;document.getElementById('k-meml').textContent='testados · '+st.mem.carregados+' de sessões anteriores · '+st.mem.repetidos+' repetidos evitados'}if(st.cpu&&st.cpu.pct!=null){document.getElementById('k-cpu').textContent=st.cpu.pct+'%';document.getElementById('k-cpul').textContent='CPU · '+Math.min(st.inflight,st.procs)+' de '+st.procs+' núcleos ocupados';document.getElementById('k-cpu').title=st.cpu.per.map((x,i)=>'núcleo '+(i+1)+': '+x+'%').join('\n')}document.getElementById('k-rob').textContent=c.robustos;document.getElementById('k-meta').textContent=c.meta;
  const fun=[['Gerados',c.gerados],['Treino ✔',c.treino],['Validação ✔',c.valid],['Conta ✔',c.conta],['Dobrou a banca',c.dobrou],['Aprimorados',c.aprimorados],['Robustez ✔',c.robustos],['Holdout ✔ (de '+(c.holdout_vistos||0)+' vistos)',c.holdout||0],['Meta diária ✔',c.meta]];const mx=Math.max(c.gerados,1);
- document.getElementById('fun').innerHTML=fun.map(([n,v])=>`<div class="fr"><span>${n}</span><div class="bar"><i style="width:${Math.max(v/mx*100,v?1.5:0)}%"></i></div><em>${v}</em></div>`).join('');
+ {let worst=-1,wi=-1;const chain=[0,1,2,3,6,7,8];chain.forEach((idx,j)=>{if(!j)return;const p=fun[chain[j-1]][1],v=fun[idx][1];if(p>20){const loss=1-v/p;if(loss>worst){worst=loss;wi=idx}}});
+ document.getElementById('fun').innerHTML=fun.map(([n,v],i)=>{const pi={1:0,2:1,3:2,6:3,7:6,8:7}[i];const pct=pi!=null&&fun[pi][1]>0?'<small>'+(v/fun[pi][1]*100).toFixed(v/fun[pi][1]<0.1?2:0)+'%</small>':'';return `<div class="fr${i===wi?' bn':''}" title="${i===wi?'maior perda: é aqui que os robôs mais morrem':''}"><span>${n}</span><div class="bar"><i style="width:${Math.max(v/mx*100,v?1.5:0)}%"></i></div><em>${v}${pct}</em></div>`}).join('')+(wi>=0?`<div class="warn" style="margin-top:4px">⚠ gargalo: <b style="color:#fbbf24">${fun[wi][0]}</b> (só ${(100-worst*100).toFixed(1)}% passam da etapa anterior)</div>`:'')}
  st.slots.forEach((s,i)=>{const w=W[i];if(!w)return;const key=s.rid+'|'+(s.stages?s.stages.length:0)+'|'+s.state;
   if(key!==w.key){w.key=key;draw(w,s);pose(w,!(s.state==='done'));
    const col=s.state==='done'?(s.verdict.startsWith('descartado')?0xef4444:0xfbbf24):(s.stages&&s.stages.length&&s.stages[s.stages.length-1].ok?0x34d399:0x38bdf8);w.aura.material.color.setHex(col)}});
  if(selected!==null)showSel(selected);
  const lg=document.getElementById('log');if(st.events.length){const atBottom=true;st.events.forEach(e=>{const p=document.createElement('p');p.className='k-'+e.kind;p.textContent=`[${e.t}] ${e.slot>=0?'M'+(e.slot+1)+' ':''}${e.text}`;lg.appendChild(p)});while(lg.children.length>140)lg.removeChild(lg.firstChild);if(atBottom)lg.scrollTop=lg.scrollHeight;last=st.last}
- const h=document.getElementById('hall');if(st.hall.length)h.innerHTML=st.hall.slice().reverse().map(r=>`<div><b>#${r.rid}</b> ${r.name}<br>${r.verdict} · US$${r.daily}/dia · conta US$${r.final}<br><a href="/api/ea?rid=${r.rid}" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
+ const h=document.getElementById('hall');if(st.hall.length)h.innerHTML=st.hall.slice().reverse().map(r=>`<div><b>#${r.rid}</b> ${r.name}<br>${r.verdict} · US$${r.daily}/dia · conta US$${r.final}<br><a href="#" onclick="location.href=kq('/api/ea?rid=${r.rid}');return false" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
  {const hs=document.getElementById('holdsel'),hl=st.holdok||[];document.getElementById('holdn').textContent=hl.length;const cur=hs.value;if(hl.length&&hs.dataset.n!=hl.length+'|'+hl[0].rid){hs.innerHTML=hl.map(r=>`<option value="${r.rid}">#${r.rid_orig||r.rid} · ${r.aprovado?'APROVADO':'parou em '+r.stopped} · US$${r.daily!=null?r.daily:'?'}/dia${r.dpos!=null?' · dias+ '+Math.round(r.dpos*100)+'%':''}${r.carregado?' · sessão anterior':''}</option>`).join('');hs.dataset.n=hl.length+'|'+hl[0].rid;if(cur)hs.value=cur}}
- const cd=document.getElementById('cands');if(st.cands&&st.cands.length)cd.innerHTML=st.cands.map(r=>`<div><b>#${r.rid}</b> ${r.name}<br><span class="warn">parou em <b style="color:#f87171">${r.stopped}</b>: ${r.why||''}</span><br>${r.daily!=null?'US$'+r.daily+'/dia (simulado) · ':''}<a href="/api/ea?rid=${r.rid}" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('');
+ const cd=document.getElementById('cands');if(st.cands&&st.cands.length){const rs={};st.cands.forEach(r=>{const k=(r.stopped||'?')+' · '+String(r.why||'').split(/[:(;]/)[0].trim().slice(0,38);rs[k]=(rs[k]||0)+1});const top=Object.entries(rs).sort((a,b)=>b[1]-a[1]).slice(0,5);cd.innerHTML='<div class="why">'+top.map(([k,n])=>`<i><b>${n}×</b> ${k}</i>`).join('')+'</div>'+st.cands.map(r=>`<div><b>#${r.rid}</b> ${r.name}<br><span class="warn">parou em <b style="color:#f87171">${r.stopped}</b>: ${r.why||''}</span><br>${r.daily!=null?'US$'+r.daily+'/dia (simulado) · ':''}<a href="#" onclick="location.href=kq('/api/ea?rid=${r.rid}');return false" style="color:#38bdf8">⬇ baixar EA (.mq5)</a></div>`).join('')}
  drawBig(st);
  if(st.learn){const L=st.learn;const mx=Math.max(0.05,...L.hours.map(v=>v===null?0:Math.abs(v)));document.getElementById('learn').innerHTML='<div style="display:flex;gap:2px;align-items:flex-end;height:42px">'+L.hours.map((v,i)=>`<div title="${i}h: ${v===null?'—':v+'R'}" style="flex:1;height:${v===null?2:Math.max(3,Math.abs(v)/mx*40)}px;background:${v===null?'#334155':v>=0?'#34d399':'#f87171'}"></div>`).join('')+'</div><div style="display:flex;justify-content:space-between;font-size:9px"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div>'+(L.fam.length?'<br>melhores famílias: '+L.fam.map(f=>`${f[0]} (${f[1]}R)`).join(' · '):'')}
 }
@@ -182,7 +199,10 @@ function drawBig(st){const x=bigC.getContext('2d'),c=st.counts;x.fillStyle='#050
  x.fillStyle='#94a3b8';x.font='16px monospace';x.fillText(`treino ${c.treino} · validação ${c.valid} · conta10 ${c.conta} · dobraram ${c.dobrou}`,30,200);x.fillText(`velocidade: ${st.rate} robôs/min · online ${Math.floor(st.uptime/60)}min`,30,230);bigT.needsUpdate=true}
 function showSel(i){selected=i;const s=state&&state.slots[i];if(!s||s.state==='idle'){return}
  document.getElementById('sel').innerHTML=`<b>#${s.rid}</b> ${s.name}<br>`+(s.stages||[]).map(a=>`<span class="chip c${a.ok?1:0}">${a.name}</span> ${a.text}<br>`).join('')+`<br><b style="color:#fbbf24">${s.verdict||'em teste…'}</b>`}
-async function poll(){try{const r=await fetch('/api/state?since='+last);applyState(await r.json())}catch(e){}setTimeout(poll,600)}
+function conn(ok,msg){const e=document.getElementById('conn');if(ok){if(CONN.fail>2){e.className='ok';e.textContent='✔ reconectado';e.style.display='block';setTimeout(()=>{e.style.display='none'},2500)}CONN.fail=0;CONN.t=Date.now()}else{CONN.fail++;if(CONN.fail>2){e.className='';e.style.display='block';e.textContent='⚠ sem conexão com a fábrica há '+Math.round((Date.now()-CONN.t)/1000)+'s ('+msg+'). Tentando reconectar sozinho… Se persistir: no Colab a célula 3/4 pode ter parado (rode de novo) e os links mudam a cada sessão.'}}}
+function spark(){const c=document.getElementById('spark');if(!c)return;const x=c.getContext('2d'),a=CONN.hist,W_=220,H=68;x.clearRect(0,0,W_,H);if(a.length<2)return;const mx=Math.max(...a,1);x.strokeStyle='#38bdf8';x.lineWidth=2;x.beginPath();a.forEach((v,i)=>{const X=i/(a.length-1)*W_,Y=H-4-v/mx*(H-8);i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke()}
+let sparkT=0;
+async function poll(){try{const r=await fetch('/api/state?since='+last);if(!r.ok){conn(false,'erro '+r.status+(r.status==401?' - link sem a chave ?k=':''))}else{applyState(await r.json());conn(true);if(Date.now()-sparkT>5000){sparkT=Date.now();CONN.hist.push(+(state&&state.rate)||0);if(CONN.hist.length>60)CONN.hist.shift();spark()}}}catch(e){conn(false,'rede')}setTimeout(poll,600)}
 function setp(v){fetch('/api/set?pace='+v);document.querySelectorAll('.btn').forEach(b=>b.classList.remove('on'))}
 function pause(){const p=!(state&&state.paused);fetch('/api/set?paused='+(p?1:0));document.getElementById('bp').textContent=p?'▶ continuar':'⏸ pausar'}
 function pick(e){mouse.x=e.clientX/innerWidth*2-1;mouse.y=-(e.clientY/innerHeight)*2+1;ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(scene.children,true).find(h=>h.object.userData.slot!==undefined);return hit?hit.object.userData.slot:null}
@@ -222,16 +242,17 @@ const mrf=(x,d=2)=>x==null?'-':(+x).toFixed(d);
 function mrRow(t,m){return m?`<tr><td>${t}</td><td>${mrf(m.net,0)}</td><td>${mrf(m.daily)}</td><td>${mrf(m.daily_pct,3)}%</td><td>${mrf(m.pf)}</td><td>${mrf(m.dd,1)}%</td><td>${mrf(m.mpos*100,0)}%</td><td>${mrf(m.dpos*100,0)}%</td><td>${m.n}</td><td>${m.ruined?'<span class=no>quebrou</span>':''}</td></tr>`:''}
 async function mrPoll(){clearTimeout(mrT);if(document.getElementById('mr').style.display!=='block')return;
  try{const s=await (await fetch('/api/mr/state')).json();const el=document.getElementById('mr-st');if(!s.goal){el.textContent='Nenhum aprimoramento rodando.'}else{
-  const pct=s.done?100:Math.min(100,100*s.elapsed/60/(s.minutes||1));let h=`<div class=warn>Par testado: <b>${s.pair||'XAUUSD'}</b> (o emulador só suporta ouro por enquanto)</div><b>${s.status}</b> · ${s.evals} testes · ${Math.floor(s.elapsed/60)}min ${s.elapsed%60}s de ${s.minutes} · nível da meta: US$${s.level}/dia (final US$${s.goal})<div class="bar" style="margin:6px 0"><i style="width:${pct}%"></i></div>`;
-  (s.warn||[]).forEach(w=>h+=`<div class=no>⚠ ${w}</div>`);if(s.ai&&s.ai.prov&&s.ai.prov.length)h+=`<div>🤖 IAs: ${s.ai.prov.join(' + ')} · ${s.ai.proposed} sugestões · ${s.ai.entered} entraram no top 10</div>`;
+  const pct=s.done?100:Math.min(100,100*s.elapsed/60/(s.minutes||1));const left=s.done?0:Math.max(0,s.minutes*60-s.elapsed);const cn=(s.cands||[]).length;
+  let h=`<div class=warn>Par testado: <b>${s.pair||'XAUUSD'}</b> (o emulador só suporta ouro por enquanto)</div><div class="st"><div><b>${s.evals}</b><span>testes feitos</span></div><div><b>${s.elapsed>0?Math.round(s.evals/s.elapsed):0}/s</b><span>velocidade</span></div><div><b>${Math.floor(left/60)}min ${left%60}s</b><span>faltam</span></div><div><b>US$${s.level}</b><span>nível da meta (final ${s.goal})</span></div><div><b>${cn}</b><span>candidatos no funil</span></div>${s.ai&&s.ai.prov&&s.ai.prov.length?`<div><b>${s.ai.proposed}</b><span>ideias de ${s.ai.prov.join('+')} (${s.ai.entered} no top 10)</span></div>`:''}</div><b>${s.status}</b><div class="bar" style="margin:6px 0"><i style="width:${pct}%"></i></div>`;
+  (s.warn||[]).forEach(w=>h+=`<div class=no>⚠ ${w}</div>`);if(s.ai&&s.ai.ideas&&s.ai.ideas.length)h+='<div class=warn>💡 últimas ideias das IAs: '+s.ai.ideas.slice(-3).join(' · ')+'</div>';
   h+='<table><tr><th></th><th>lucro US$</th><th>US$/dia</th><th>%/dia</th><th>PF</th><th>queda</th><th>meses+</th><th>dias+</th><th>ops</th><th></th></tr>';
   if(s.baseline){h+=mrRow('Original · desenvolvimento',s.baseline.dev)+mrRow('Original · holdout',s.baseline.hold)}
   if(s.best)h+=mrRow('Melhor da busca (pont. '+s.best.score+')',s.best);h+='</table>';
   if(s.verdict)h+=`<div style="margin:8px 0;font-weight:700">${s.verdict}</div>`;
   if((s.variants||[]).length){h+='<h3 style="margin:8px 0 4px">Robôs finais (agentes diferentes)</h3><table><tr><th>variante</th><th>veredito</th><th>estim. US$/dia</th><th>desenv. US$/dia</th><th>holdout US$</th><th>queda</th><th>principais mudanças</th><th></th></tr>';
-   s.variants.forEach(v=>{h+=`<tr><td>${v.vid}</td><td>${v.verdict}</td><td>${mrf(v.est)}</td><td>${mrf(v.dev&&v.dev.daily)}</td><td>${mrf(v.hold&&v.hold.net,0)}</td><td>${mrf(v.dev&&v.dev.dd,1)}%</td><td style="text-align:left;font-size:10.5px">${(v.changes||[]).slice(0,6).map(c=>c[0].replace('Inp','')+': '+c[1]+'→'+c[2]).join(' · ')}</td><td><a href="/api/mr/zip?v=${v.vid}" style="color:#38bdf8">⬇ baixar</a></td></tr>`});
-   h+=`</table><div style="margin-top:6px"><a href="/api/mr/zip?v=todos" style="color:#38bdf8">⬇ baixar todas as variantes juntas</a></div>`}
-  if((s.cands||[]).length){h+='<h3 style="margin:8px 0 4px">Candidatos validados (funil)</h3>';s.cands.slice().reverse().slice(0,8).forEach(c=>{h+=`<div style="margin:3px 0"><b>${c.tag}</b> · ${c.verdict} · estim. US$${c.est}/dia · `+(()=>{let f=false;return c.stages.map(x=>{const gray=f;if(!x[1])f=true;return `<span class="${gray?'':(x[1]?'ok':'no')}" style="${gray?'color:#64748b':''}" title="${String(x[2]).replace(/"/g,"'")}">${gray?'–':(x[1]?'✔':'✘')} ${x[0].split(' ')[0]}${gray?' (não testado)':''}</span>`}).join(' ')})()+'</div>'})}
+   s.variants.forEach(v=>{h+=`<tr><td>${v.vid}</td><td>${v.verdict}</td><td>${mrf(v.est)}</td><td>${mrf(v.dev&&v.dev.daily)}</td><td>${mrf(v.hold&&v.hold.net,0)}</td><td>${mrf(v.dev&&v.dev.dd,1)}%</td><td style="text-align:left;font-size:10.5px">${(v.changes||[]).slice(0,6).map(c=>c[0].replace('Inp','')+': '+c[1]+'→'+c[2]).join(' · ')}</td><td><a href="#" onclick="location.href=kq('/api/mr/zip?v=${v.vid}');return false" style="color:#38bdf8">⬇ baixar</a></td></tr>`});
+   h+=`</table><div style="margin-top:6px"><a href="#" onclick="location.href=kq('/api/mr/zip?v=todos');return false" style="color:#38bdf8">⬇ baixar todas as variantes juntas</a></div>`}
+  if((s.cands||[]).length){h+='<h3 style="margin:8px 0 4px">Candidatos validados (funil)</h3>';s.cands.slice().reverse().slice(0,8).forEach(c=>{let f=false,why='';const chips=c.stages.map(x=>{const gray=f;if(!x[1]&&!f){f=true;why=String(x[2])}return `<i class="${gray?'na':(x[1]?'ok':'no')}" title="${String(x[2]).replace(/"/g,"'")}">${gray?'–':(x[1]?'✔':'✘')} ${x[0].split(' ')[0]}${gray?' (não testado)':''}</i>`}).join('');h+=`<div style="margin:5px 0;padding:5px 0;border-bottom:1px solid #1e293b"><b>${c.tag}</b> · ${c.verdict} · estim. US$${c.est}/dia<div class="fl">${chips}</div>${why?'<div class=warn>motivo: '+why.slice(0,260)+'</div>':''}</div>`})}
   h+='<h3 style="margin:8px 0 4px">Registro</h3><pre>'+(s.log||[]).slice(-14).join('\n')+'</pre>';el.innerHTML=h}}catch(e){}
  mrT=setTimeout(mrPoll,2000)}
 </script></body></html>

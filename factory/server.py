@@ -57,8 +57,8 @@ class H(BaseHTTPRequestHandler):
             ck = dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";") if "=" in c)
             if q.get("k", [""])[0] == TOKEN and u.path in ("/", "/index.html"):
                 b = open(os.path.join(HERE, "static", "index.html"), "rb").read(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Set-Cookie", "fab=" + TOKEN + "; Path=/; HttpOnly; SameSite=Lax; Secure"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
-            if ck.get("fab") != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
+                self.send_header("Set-Cookie", "fab=" + TOKEN + "; Path=/; HttpOnly; SameSite=None; Secure"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
+            if ck.get("fab") != TOKEN and self.headers.get("X-Fab", "") != TOKEN and q.get("k", [""])[0] != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path == "/api/mr/state":
             j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "nenhum"}, default=str))
         if u.path == "/api/mr/zip":
@@ -93,7 +93,7 @@ def _post(self):
     u = urlparse(self.path)
     if TOKEN:
         ck = dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";") if "=" in c)
-        if ck.get("fab") != TOKEN: return self.send(401, '{"erro":"acesso negado"}')
+        if ck.get("fab") != TOKEN and self.headers.get("X-Fab", "") != TOKEN and parse_qs(u.query).get("k", [""])[0] != TOKEN: return self.send(401, '{"erro":"acesso negado"}')
     try:
         n = int(self.headers.get("Content-Length", "0"))
         if n > 8_000_000: return self.send(413, '{"erro":"arquivo grande demais"}')
