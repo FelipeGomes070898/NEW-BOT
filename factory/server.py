@@ -25,18 +25,20 @@ F = engine.Factory(max(10, NCPU), procs=CORES)
 WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_days=(0, 1), meta_final=(0, 10000), meta_auto=(0, 1), q_step=(0.01, 0.5), q_auto=(0, 1), q_folds=(0, 5),
           min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1))
 
-IQ = {"rodando": False, "log": [], "res": None, "multi": None, "fab": None, "prog": None, "err": ""}      # robo de velas IQ Option: um trabalho por vez
+IQ = {"rodando": False, "log": [], "res": None, "multi": None, "fab": None, "form": None, "prog": None, "err": ""}      # robo de velas IQ Option: um trabalho por vez
 
 def iq_start(body):
     if IQ["rodando"]: return {"erro": "já está rodando"}
     pay = min(0.99, max(0.5, float(body.get("payout", 85)) / 100 if float(body.get("payout", 85)) > 1 else float(body.get("payout", 0.85)))); anos = int(min(5, max(1, float(body.get("anos", 2)))))
-    IQ.update(rodando=True, log=[], res=None, multi=None, fab=None, prog=None, err="")
+    IQ.update(rodando=True, log=[], res=None, multi=None, fab=None, form=None, prog=None, err="")
     def lg(m): IQ["log"].append(str(m)); IQ["log"] = IQ["log"][-400:]
     def go():
         try:
             import velas_iq
             lg("procurando o histórico EURUSD M1…"); csv = velas_iq.achar_csv("EURUSD", anos, lg); lg("histórico: " + csv)
-            saida = os.path.join(HERE, "aprovados", "velas_iq"); IQ["res"] = velas_iq.rodar(csv, pay, saida, lg)
+            saida = os.path.join(HERE, "aprovados", "velas_iq")
+            lg("\n############ FORMACOES DE VELAS (doji, martelo, estrela cadente, engolfo, gap, tamanhos) e FAMILIAS POPULARES (MHI e parentes) ############"); import velas_formacoes; IQ["form"] = velas_formacoes.relatorio(csv, pay, lg)
+            IQ["res"] = velas_iq.rodar(csv, pay, saida, lg)
             lg("\n\n############ ANALISE MULTI-ANGULO (varios analistas votando) ############"); import velas_multi; IQ["multi"] = velas_multi.rodar(csv, pay, saida, lg)
             minutos = min(240, max(1, float(body.get("minutos", 10)))); nuc = max(1, min(int(float(body.get("cores", NCPU - 1 if NCPU > 2 else NCPU))), NCPU))
             lg(f"\n\n############ FABRICA DE REGRAS: milhoes de testes por {minutos:.0f} min em {nuc} nucleo(s) ############"); import velas_fabrica
@@ -97,7 +99,7 @@ class H(BaseHTTPRequestHandler):
             if ck.get("fab") != TOKEN and self.headers.get("X-Fab", "") != TOKEN and q.get("k", [""])[0] != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path == "/api/mr/state":
             j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "iniciando" if MR.get("starting") else ("erro: " + MR["err"] if MR.get("err") else "nenhum")}, default=str))
-        if u.path == "/api/iq/state": return self.send(200, json.dumps(dict(rodando=IQ["rodando"], log=IQ["log"][-60:], res=IQ["res"], multi=IQ["multi"], fab=IQ["fab"], prog=IQ["prog"], err=IQ["err"]), default=str))
+        if u.path == "/api/iq/state": return self.send(200, json.dumps(dict(rodando=IQ["rodando"], log=IQ["log"][-60:], res=IQ["res"], multi=IQ["multi"], fab=IQ["fab"], form=IQ["form"], prog=IQ["prog"], err=IQ["err"]), default=str))
         if u.path == "/api/iq/robo":
             import zipfile, io; pasta = os.path.join(HERE, "aprovados", "velas_iq")
             if not os.path.isdir(pasta) or not os.listdir(pasta): return self.send(404, '{"erro":"robô ainda não foi gerado"}')

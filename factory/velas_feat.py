@@ -10,6 +10,8 @@ GRUPOS_NOMES = {
     "volatilidade": "volatilidade agora vs normal",
     "tempo": "horário, sessão, dia da semana, minuto",
     "contexto": "bloco de 5/15/60 min, números redondos, dia anterior",
+    "formacoes": "formações de velas (doji, martelo, estrela cadente, engolfo, gap, tamanhos, rompimentos...)",
+    "conhecidas": "famílias populares (maioria/minoria das últimas velas, vela gêmea do bloco anterior)",
 }
 
 def _rsi(c, n):
@@ -58,6 +60,34 @@ def features(d):
     dia = t.dt.floor("D"); dh, dl = h.groupby(dia).transform("cummax"), l.groupby(dia).transform("cummin"); add("contexto", "pos_dia", (c - dl) / (dh - dl).clip(lower=1e-9))
     fech = c.groupby(dia).transform("last"); per = pd.DataFrame({"d": dia, "f": fech}).drop_duplicates("d").set_index("d")["f"]; ant = dia.map(per.shift(1))
     add("contexto", "vs_fech_ant", (c - ant) / atr); add("contexto", "vs_abre_dia", (c - o.groupby(dia).transform("first")) / atr)
+    # 8) formações de velas (tamanho, pavios, gaps, engolfos, estrelas...)
+    cabs = corpo.abs(); tam = pd.Series(np.digitize(cabs.fillna(0).to_numpy(), [0.25, 0.6, 1.2, 2.0]), index=d.index).astype(float)      # 0 muito pequena .. 4 muito grande
+    add("formacoes", "tam_corpo", tam); add("formacoes", "tam_ant", tam.shift(1)); add("formacoes", "tam_ant2", tam.shift(2))
+    rel = (rng / rng.rolling(20).mean().clip(lower=1e-9)); add("formacoes", "tam_range", pd.Series(np.digitize(rel.fillna(1).to_numpy(), [0.5, 0.9, 1.4, 2.2]), index=d.index).astype(float))
+    cb = (c - o).abs(); pu = (h - np.maximum(o, c)); pl = (np.minimum(o, c) - l); cbm = cb.clip(lower=1e-9)
+    verde, verm = (c > o), (c < o); verde1, verm1 = verde.shift(1, fill_value=False), verm.shift(1, fill_value=False)
+    add("formacoes", "doji", (cb <= 0.1 * rng).astype(int)); add("formacoes", "doji_lapide", ((cb <= 0.1 * rng) & (pu >= 0.6 * rng)).astype(int)); add("formacoes", "doji_libelula", ((cb <= 0.1 * rng) & (pl >= 0.6 * rng)).astype(int))
+    add("formacoes", "pin_baixa_pavio_sup", ((pu >= 2 * cbm) & (pl <= 0.5 * cbm)).astype(int)); add("formacoes", "pin_alta_pavio_inf", ((pl >= 2 * cbm) & (pu <= 0.5 * cbm)).astype(int))
+    sobe3, desce3 = (c - c.shift(3)) > 0, (c - c.shift(3)) < 0
+    add("formacoes", "estrela_cadente", (((pu >= 2 * cbm) & (pl <= 0.5 * cbm)) & sobe3).astype(int)); add("formacoes", "martelo", (((pl >= 2 * cbm) & (pu <= 0.5 * cbm)) & desce3).astype(int))
+    add("formacoes", "marubozu", (cb >= 0.9 * rng).astype(int)); add("formacoes", "pião", ((cb <= 0.3 * rng) & (pu >= 0.3 * rng) & (pl >= 0.3 * rng)).astype(int))
+    gp = (o - c.shift(1)) / atr; add("formacoes", "gap_cls", pd.Series(np.digitize(gp.fillna(0).to_numpy(), [-1.0, -0.3, 0.3, 1.0]), index=d.index).astype(float))     # 0 gap baixa grande .. 4 gap alta grande
+    add("formacoes", "engolfo_alta", (verm1 & verde & (o <= c.shift(1)) & (c >= o.shift(1))).astype(int)); add("formacoes", "engolfo_baixa", (verde.shift(1, fill_value=False) & verm & (o >= c.shift(1)) & (c <= o.shift(1))).astype(int))
+    mxc, mnc = np.maximum(o, c), np.minimum(o, c); add("formacoes", "engolfa_2_anteriores", ((mxc >= np.maximum(mxc.shift(1), mxc.shift(2))) & (mnc <= np.minimum(mnc.shift(1), mnc.shift(2))) & (cb > cb.shift(1))).astype(int))
+    add("formacoes", "harami", ((mxc < mxc.shift(1)) & (mnc > mnc.shift(1))).astype(int)); add("formacoes", "inside_bar", ((h < h.shift(1)) & (l > l.shift(1))).astype(int)); add("formacoes", "outside_bar", ((h > h.shift(1)) & (l < l.shift(1))).astype(int))
+    add("formacoes", "tres_soldados", (verde & verde.shift(1, fill_value=False) & verde.shift(2, fill_value=False) & (c > c.shift(1)) & (c.shift(1) > c.shift(2)) & (tam >= 2) & (tam.shift(1) >= 2)).astype(int))
+    add("formacoes", "tres_corvos", (verm & verm1 & verm.shift(2, fill_value=False) & (c < c.shift(1)) & (c.shift(1) < c.shift(2)) & (tam >= 2) & (tam.shift(1) >= 2)).astype(int))
+    add("formacoes", "estrela_manha", (verm.shift(2, fill_value=False) & (tam.shift(2) >= 2) & (tam.shift(1) <= 1) & verde & (c > (o.shift(2) + c.shift(2)) / 2)).astype(int)); add("formacoes", "estrela_noite", (verde.shift(2, fill_value=False) & (tam.shift(2) >= 2) & (tam.shift(1) <= 1) & verm & (c < (o.shift(2) + c.shift(2)) / 2)).astype(int))
+    add("formacoes", "piercing", (verm1 & verde & (o < c.shift(1)) & (c > (o.shift(1) + c.shift(1)) / 2) & (c < o.shift(1))).astype(int)); add("formacoes", "nuvem_negra", (verde.shift(1, fill_value=False) & verm & (o > c.shift(1)) & (c < (o.shift(1) + c.shift(1)) / 2) & (c > o.shift(1))).astype(int))
+    add("formacoes", "pinca_topo", ((h - h.shift(1)).abs() <= 0.05 * atr).astype(int) * (verde.shift(1, fill_value=False) & verm).astype(int)); add("formacoes", "pinca_fundo", ((l - l.shift(1)).abs() <= 0.05 * atr).astype(int) * (verm1 & verde).astype(int))
+    add("formacoes", "escada_alta_crescente", (verde & verde1 & verde.shift(2, fill_value=False) & (tam > tam.shift(1)) & (tam.shift(1) > tam.shift(2))).astype(int)); add("formacoes", "escada_baixa_crescente", (verm & verm1 & verm.shift(2, fill_value=False) & (tam > tam.shift(1)) & (tam.shift(1) > tam.shift(2))).astype(int))
+    add("formacoes", "alta_encolhendo", (verde & verde1 & verde.shift(2, fill_value=False) & (tam < tam.shift(1)) & (tam.shift(1) < tam.shift(2))).astype(int)); add("formacoes", "baixa_encolhendo", (verm & verm1 & verm.shift(2, fill_value=False) & (tam < tam.shift(1)) & (tam.shift(1) < tam.shift(2))).astype(int))
+    add("formacoes", "pequena_media_engolfa_alta", (verde & verde1 & (tam.shift(1) <= 2) & (tam.shift(2) <= 1) & (c > h.shift(1)) & (c > h.shift(2))).astype(int)); add("formacoes", "pequena_media_engolfa_baixa", (verm & verm1 & (tam.shift(1) <= 2) & (tam.shift(2) <= 1) & (c < l.shift(1)) & (c < l.shift(2))).astype(int))
+    add("formacoes", "rompe_max2", (c > np.maximum(h.shift(1), h.shift(2))).astype(int)); add("formacoes", "rompe_min2", (c < np.minimum(l.shift(1), l.shift(2))).astype(int)); add("formacoes", "rompe_max5", (c > h.shift(1).rolling(5).max()).astype(int)); add("formacoes", "rompe_min5", (c < l.shift(1).rolling(5).min()).astype(int))
+    add("formacoes", "corpo_vs_media5", cb / cb.shift(1).rolling(5).mean().clip(lower=1e-9))
+    # 9) famílias populares (MHI, milhão, torres gêmeas...: o sistema testa todas as combinações com a posição do minuto no bloco de 5)
+    for nn in (3, 5, 7, 11): add("conhecidas", f"maioria_verde_{nn}", (cor.rolling(nn).sum() * 2 > nn).astype(float).where(cor.rolling(nn).sum().notna()))
+    for lg in (5, 10, 15, 20, 30, 60): add("conhecidas", f"cor_gemea_{lg}", cor.shift(lg))
     X = pd.DataFrame(X).astype(np.float32)
     return X, G, cor
 
