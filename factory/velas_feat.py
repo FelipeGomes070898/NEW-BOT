@@ -45,6 +45,11 @@ def features(d):
     # 4) reversão à média
     e20, e50 = c.ewm(span=20, adjust=False).mean(), c.ewm(span=50, adjust=False).mean(); add("reversao", "dist_e20", (c - e20) / atr); add("reversao", "dist_e50", (c - e50) / atr)
     sd = c.rolling(20).std().clip(lower=1e-9); add("reversao", "boll_z", (c - c.rolling(20).mean()) / sd)
+    # regime e níveis (ideias de scalpers abertos: eficiência de tendência, autocorrelação, toque em máxima/mínima recente)
+    passo = c.diff().abs()
+    for k in (20, 60): er = (c - c.shift(k)).abs() / passo.rolling(k).sum().clip(lower=1e-9); add("momentum", f"er{k}", er); add("momentum", f"er{k}_dir", er * np.sign(c - c.shift(k)))
+    ret1 = c.diff(); add("reversao", "ac1_60", ret1.rolling(60).corr(ret1.shift(1)))
+    add("reversao", "dist_max30", (h.rolling(30).max().shift(1) - h) / atr); add("reversao", "dist_min30", (l - l.rolling(30).min().shift(1)) / atr)
     hh, ll = h.rolling(60).max(), l.rolling(60).min(); add("reversao", "pos60", (c - ll) / (hh - ll).clip(lower=1e-9)); add("reversao", "dist_topo60", (hh - c) / atr); add("reversao", "dist_fundo60", (c - ll) / atr)
     # 5) volatilidade
     add("volatilidade", "atr_rel", atr / atr100); add("volatilidade", "std5_60", c.diff().rolling(5).std() / c.diff().rolling(60).std().clip(lower=1e-12)); add("volatilidade", "atr_abs", atr / c * 1e4)

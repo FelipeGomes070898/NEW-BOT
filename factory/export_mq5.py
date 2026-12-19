@@ -6,6 +6,8 @@ for _d in ("Experts", "Include"): os.makedirs(os.path.join(MT5, _d), exist_ok=Tr
 FAM_ID = ["rsi_rev", "rsi_mom", "stoch_rev", "cci_rev", "cci_mom", "macd_hist", "macd_zero", "ema_cross", "price_ema", "pullback_ema", "donch_break", "donch_false", "bb_rev", "bb_break",
           "roc_cont", "roc_fade", "engolfo", "pin_bar", "inside_break", "tres_cont", "tres_fade", "big_cont", "big_fade", "di_cross", "keltner_break", "keltner_rev", "dia_abertura", "asia_break", "asia_false", "fib_bounce", "sr_bounce", "sr_break", "chan_rev", "chan_break", "chan_trend", "hora_exata", "hora_orb", "sess_orb", "news_cont", "news_fade", "gridrsi"]
 FILT_ID = ["sem filtro", "tendencia EMA288", "contra EMA288", "tendencia EMA2400", "contra EMA2400", "EMA50 inclinada", "ADX>20", "ADX<20", "vol alta", "vol baixa", "hora 7-12", "hora 13-17", "hora 7-17", "hora 0-6", "hora 13-20", "custo<0.12ATR"] + [f"janela {a}-{a + 2}" for a in range(0, 24, 2)] + ["abertura Tóquio 2h", "abertura Londres 1h", "abertura Londres 2h", "pré-NY", "abertura NY dados 1h", "abertura NYSE 2h", "pós-notícia", "evitar notícias", "dia NFP", "sem NFP", "segunda", "sexta", "ter-qui"]
+import fam_extra
+FAM_ID += list(fam_extra.NOVAS)
 PNAMES = ["n", "lvl", "f", "s", "g", "a", "b", "k", "thr", "adx"]
 
 CORE = r'''//+------------------------------------------------------------------+
@@ -74,6 +76,9 @@ void ChanAt(int n, int idx, double &fit, double &sd, double &slope)
   double my = sy / n, mx = (n - 1) / 2.0, vx = ((double)n * n - 1) / 12.0; slope = (sxy / n - mx * my) / vx; fit = my + slope * (n - 1) / 2.0;
   double r = 0; for(int i = 0; i < n; i++) { double e = gClose[idx - n + 1 + i] - (my + slope * (i - mx)); r += e * e; } sd = MathSqrt(r / n); }
 
+#ifdef FACTORY_EXTRA
+int SignalExtra(int fam, double n, double lvl, double f, double s, double g, double a, double b, double k, double thr, double adxmin);
+#endif
 // ---- sinal: +1 compra, -1 venda, 0 nada (barra fechada mais recente = NB-1) ----
 int Signal(int fam, double n, double lvl, double f, double s, double g, double a, double b, double k, double thr, double adxmin)
 {
@@ -147,6 +152,9 @@ int Signal(int fam, double n, double lvl, double f, double s, double g, double a
          datetime d0 = R[i].time - (t.hour * 3600 + t.min * 60 + t.sec); double hi = -1e18, lo = 1e18; bool any = false;
          for(int j = i; j >= 0 && R[j].time >= d0; j--) { MqlDateTime tj; TimeToStruct(R[j].time, tj); if(tj.hour == (int)lvl && tj.min < 30) { hi = MathMax(hi, gHigh[j]); lo = MathMin(lo, gLow[j]); any = true; } }
          if(!any) return 0; double c1 = gClose[i - 1]; if(c > hi && c1 <= hi) return 1; if(c < lo && c1 >= lo) return -1; return 0; }
+#ifdef FACTORY_EXTRA
+      default: return SignalExtra(fam, n, lvl, f, s, g, a, b, k, thr, adxmin);
+#endif
    }
    return 0;
 }
@@ -196,6 +204,85 @@ bool DayBlocked(long magic, double gainPct, double lossPct)
      s += HistoryDealGetDouble(tk, DEAL_PROFIT) + HistoryDealGetDouble(tk, DEAL_SWAP) + HistoryDealGetDouble(tk, DEAL_COMMISSION); }
    double b0 = AccountInfoDouble(ACCOUNT_BALANCE) - s;
    if(gainPct > 0 && s >= gainPct / 100.0 * b0) return true; if(lossPct > 0 && s <= -lossPct / 100.0 * b0) return true; return false;
+}
+'''
+
+EXTRA = r'''//+------------------------------------------------------------------+
+//| FactoryExtra.mqh - familias remodeladas de robos abertos          |
+//| score_trend(41) ema_rsi_macd(42) vwap_dev(43) fvg_retest(44)      |
+//| So e usado por robos dessas familias (#define FACTORY_EXTRA).     |
+//+------------------------------------------------------------------+
+double ClipD(double x, double lo, double hi) { return x < lo ? lo : (x > hi ? hi : x); }
+double ScoreAt(int idx, int n, const double &ema[])
+{
+   if(idx < n + 2) return EMPTY_VALUE;
+   double hh = -1e18, ll = 1e18;
+   for(int j = idx - n + 1; j <= idx; j++) { hh = MathMax(hh, gHigh[j]); ll = MathMin(ll, gLow[j]); }
+   double c = gClose[idx], at = gAtr[idx];
+   double r1 = hh > ll ? 2.0 * (c - ll) / (hh - ll) - 1.0 : 0.0;
+   double r2 = ClipD((c - ema[idx]) / (3.0 * at), -1.0, 1.0);
+   int m = MathMax(10, n / 2); double st = 0;
+   for(int j = idx - m + 1; j <= idx; j++) st += MathAbs(gClose[j] - gClose[j - 1]);
+   double r3 = st > 0 ? (c - gClose[idx - m]) / st : 0.0;
+   double r4 = ClipD((c - gClose[idx - n]) / (8.0 * at), -1.0, 1.0);
+   return 5.0 + 5.0 * (r1 + r2 + r3 + r4) / 4.0;
+}
+double VwapAt(int idx)
+{
+   MqlDateTime t; TimeToStruct(R[idx].time, t); datetime d0 = R[idx].time - (t.hour * 3600 + t.min * 60 + t.sec);
+   double s = 0; int cnt = 0;
+   for(int j = idx; j >= 0 && R[j].time >= d0; j--) { s += (gHigh[j] + gLow[j] + gClose[j]) / 3.0; cnt++; }
+   return cnt > 0 ? s / cnt : EMPTY_VALUE;
+}
+int SignalExtra(int fam, double n, double lvl, double f, double s, double g, double a, double b, double k, double thr, double adxmin)
+{
+   int i = NB - 1;
+   double o = gOpen[i], h = gHigh[i], l = gLow[i], c = gClose[i], atr = gAtr[i];
+   switch(fam)
+   {
+      case 41: {
+         double ema[]; EmaArr(gClose, (int)a, ema); int nn = (int)n;
+         double s0 = ScoreAt(i, nn, ema), s1 = ScoreAt(i - 1, nn, ema);
+         if(s0 == EMPTY_VALUE || s1 == EMPTY_VALUE) return 0;
+         if(s0 > thr && s1 <= thr) return 1;
+         if(s0 < 10.0 - thr && s1 >= 10.0 - thr) return -1;
+         return 0; }
+      case 42: {
+         double ea[], eb[], x[], rs[], ef[], es[], mm[], sg[];
+         EmaArr(gClose, (int)a, ea); EmaArr(gClose, (int)b, eb); ArrayResize(x, NB);
+         for(int j = 0; j < NB; j++) x[j] = ea[j] - eb[j];
+         RsiArr(14, rs); EmaArr(gClose, 12, ef); EmaArr(gClose, 26, es); ArrayResize(mm, NB);
+         for(int j = 0; j < NB; j++) mm[j] = ef[j] - es[j];
+         EmaArr(mm, 9, sg); double hs = mm[i] - sg[i];
+         if(CUp(x, i, 0) && rs[i] < lvl && hs > 0) return 1;
+         if(CDn(x, i, 0) && rs[i] > 100 - lvl && hs < 0) return -1;
+         return 0; }
+      case 43: {
+         double v0 = VwapAt(i), v1 = VwapAt(i - 1); if(v0 == EMPTY_VALUE || v1 == EMPTY_VALUE) return 0;
+         double c1 = gClose[i - 1], a1 = gAtr[i - 1];
+         if((int)g == 0)
+         {
+            double x0 = c - (v0 - k * atr), x1 = c1 - (v1 - k * a1); if(x0 > 0 && x1 <= 0) return 1;
+            x0 = c - (v0 + k * atr); x1 = c1 - (v1 + k * a1); if(x0 < 0 && x1 >= 0) return -1;
+            return 0;
+         }
+         double e50[]; EmaArr(gClose, 50, e50); bool rising = e50[i] > e50[i - 12];
+         double y0 = c - v0, y1 = c1 - v1;
+         if(y0 > 0 && y1 <= 0 && rising) return 1;
+         if(y0 < 0 && y1 >= 0 && !rising) return -1;
+         return 0; }
+      case 44: {
+         int nn = (int)n; double cmL = 1e18, cmH = -1e18;
+         for(int m = 1; m <= nn; m++)
+         {
+            int t = i - m; if(t - 2 < 0) break;
+            if(m >= 2) { cmL = MathMin(cmL, gLow[i - m + 1]); cmH = MathMax(cmH, gHigh[i - m + 1]); }
+            if(gLow[t] > gHigh[t - 2] && gLow[t] - gHigh[t - 2] >= k * gAtr[t] && l <= gLow[t] && c > gLow[t] && c > o && cmL > gLow[t]) return 1;
+            if(gHigh[t] < gLow[t - 2] && gLow[t - 2] - gHigh[t] >= k * gAtr[t] && h >= gHigh[t] && c < gHigh[t] && c < o && cmH < gHigh[t]) return -1;
+         }
+         return 0; }
+   }
+   return 0;
 }
 '''
 
@@ -414,6 +501,9 @@ def gen(spec, rid, desc=""):
     txt = EA
     if "grid" in spec:
         g = spec["grid"]; vals.update(gstep=g["step"], glevels=g["levels"], gmult=g["mult"], ggtp=g["gtp"], ggsl=g["gsl"], gtdist=g.get("tdist", 0.0), gsmult=g.get("smult", 1.0), gshrink=g.get("shrink", 1.0), glin=str(bool(g.get("lin"))).lower(), gbe=str(bool(g.get("be"))).lower(), gpir=str(g.get("mode") == "pir").lower(), gmb=g.get("mb", 288), gv2=str(g.get("mode") == "v2").lower(), gbs=g.get("bs", 4), gpause=g.get("pause", 24)); txt = GRID_EA
+    if spec["fam"] in fam_extra.NOVAS or spec.get("fam2") in fam_extra.NOVAS:      # familias remodeladas: motor extra isolado (os outros robos nao mudam)
+        txt = txt.replace("#include <FactoryCore.mqh>", "#define FACTORY_EXTRA\n#include <FactoryCore.mqh>\n#include <FactoryExtra.mqh>")
+        open(os.path.join(MT5, "Include", "FactoryExtra.mqh"), "w", encoding="utf-8-sig").write(EXTRA)
     for k_, v_ in vals.items(): txt = txt.replace("{" + k_ + "}", str(v_))
     open(os.path.join(MT5, "Experts", name + ".mq5"), "w", encoding="utf-8-sig").write(txt); return name
 

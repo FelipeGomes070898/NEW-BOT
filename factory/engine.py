@@ -153,6 +153,8 @@ FAMS = {  # nome: {param: (min, max, tipo)}
     "gridrsi": {"n": (5, 30, int), "thr": (55, 85, int), "r": (7, 21, int), "ob": (60, 80, int)},
     "sess_orb": {"lvl": (0, 3, int), "f": (15, 60, int), "g": (0, 1, int)}, "news_cont": {"lvl": (0, 2, int), "k": (1.0, 4.0, float), "g": (0, 3, int)}, "news_fade": {"lvl": (0, 2, int), "k": (1.0, 4.0, float), "g": (0, 3, int)},
 }
+import fam_extra
+FAMS.update(fam_extra.NOVAS)
 CHOICES = {("fib_bounce", "k"): [0.236, 0.382, 0.5, 0.618, 0.786], ("hora_exata", "f"): list(range(0, 60, 5)), ("sess_orb", "f"): [15, 30, 60]}
 
 _MEMO = {}
@@ -163,7 +165,9 @@ def trig(fam, p):
         return _MEMO[fam]
     return _trig(fam, p)
 def _trig(fam, p):
-    d = data(); b = d.b; o, h, l, c, atr = d.O, d.H, d.L, d.C, d.A; g = lambda k: p[k]
+    d = data(); b = d.b
+    if fam in fam_extra.NOVAS: import sys; return fam_extra.trig(fam, p, d, sys.modules[__name__])
+    o, h, l, c, atr = d.O, d.H, d.L, d.C, d.A; g = lambda k: p[k]
     if fam == "gridrsi":
         n = g("n"); bull = (c > o).astype(np.float32); cs = np.concatenate([[0.0], np.cumsum(bull)]).astype(np.float32); fr = np.full(len(c), np.nan, dtype=np.float32); fr[n:] = (cs[n + 1:] - cs[1:len(c) - n + 1]) / n
         r = rsi_arr(g("r")); up = nb((fr >= g("thr") / 100) & (r < g("ob"))); dn = nb((fr <= 1 - g("thr") / 100) & (r > 100 - g("ob"))); return up & ~nb(sh(up.astype(np.float32))), dn & ~nb(sh(dn.astype(np.float32)))
@@ -296,7 +300,7 @@ def rand_params(fam, rng):
     return p
 
 def rand_spec(rng, fam=None, filters=None, tp=None, sl=None, grid=None, hours=None):
-    fam = fam or rng.choice(list(FAMS)); p = rand_params(fam, rng)
+    fam = fam or (rng.choice(list(fam_extra.NOVAS)) if rng.random() < 0.25 else rng.choice(list(FAMS))); p = rand_params(fam, rng)      # 25% das ideias novas vêm das famílias remodeladas de robôs abertos
     if fam == "ema_cross": p["b"] = max(p["b"], p["a"] + 3)
     if fam == "macd_hist" or fam == "macd_zero": p["s"] = max(p["s"], p["f"] + 3)
     names = [k for k in data().F if k != "sem filtro"]; nf = rng.choice([0, 1, 1, 2]); fl = sorted(rng.sample(names, nf)) if filters is None else filters
@@ -794,10 +798,10 @@ class Factory:
     def log(self, slot, kind, text):
         with self.lock: self.eid += 1; self.events.append(dict(id=self.eid, t=time.strftime("%H:%M:%S"), slot=slot, kind=kind, text=text)); self.events = self.events[-400:]
 
-    def inject(self, specs):
+    def inject(self, specs, origem="LLM"):
         for s in specs:
             try:
-                if s["fam"] in FAMS: self.queue.append(dict(fam=s["fam"], p=s.get("p", {}), filters=[f for f in s.get("filters", []) if f in data().F], tp=float(s.get("tp", 1.5)), sl=float(s.get("sl", 1.0)), **({"grid": s["grid"]} if "grid" in s else {})))
+                if s["fam"] in FAMS: self.queue.append(dict(_o=origem, fam=s["fam"], p=s.get("p", {}), filters=[f for f in s.get("filters", []) if f in data().F], tp=float(s.get("tp", 1.5)), sl=float(s.get("sl", 1.0)), **({"grid": s["grid"]} if "grid" in s else {})))
             except Exception: pass
 
     def wait(self, sec):
@@ -811,7 +815,7 @@ class Factory:
                 self.paused = True; self.log(-1, "veredito", f"META ATINGIDA: {self.counts['meta']} robô(s) bateram US${CFG['min_daily']}/dia. Fábrica parada.")
             while self.paused and not self.stop: time.sleep(0.2)
             with self.lock: self.rid += 1; rid = self.rid
-            if self.queue: spec = self.queue.pop(0); origem = "LLM"
+            if self.queue: spec = self.queue.pop(0); origem = spec.pop("_o", "LLM")
             elif self.elite_d and rng.random() < self.evolve * 0.6: spec = mutate(rng.choice(self.elite_d[:15])[1], rng); origem = "evolução por dias+"      # busca melhorar o % de dias positivos a partir dos melhores
             elif self.elite and rng.random() < self.evolve: spec = mutate(rng.choice(self.elite)[1], rng); origem = "evolução"
             elif (self.counts["gerados"] + self.carried) > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
@@ -975,7 +979,7 @@ class Factory:
               "  3) Teste antes no Testador de Estratégias com 'cada tick baseado em ticks reais'. Nenhum resultado garante lucro; o MT5 pode divergir da simulação."]
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("Experts/" + nm + ".mq5", mq5); z.writestr("Include/FactoryCore.mqh", export_mq5.CORE.encode("utf-8-sig"))
+            z.writestr("Experts/" + nm + ".mq5", mq5); z.writestr("Include/FactoryCore.mqh", export_mq5.CORE.encode("utf-8-sig")); z.writestr("Include/FactoryExtra.mqh", export_mq5.EXTRA.encode("utf-8-sig"))
             z.writestr(nm + ".set", conj.encode("utf-16")); z.writestr(nm + "_utf8.set", conj.encode("utf-8"))
             z.writestr("RELATORIO.txt", "\n".join(L).encode("utf-8-sig")); z.writestr(nm + ".json", json.dumps(r, ensure_ascii=False, indent=1, default=str))
             z.writestr("LEIA-ME.txt", ("ROBO APROVADO em todos os testes da fabrica." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + str(r.get("stopped")) + " (" + str(r.get("why")) + ").") + "\nVeja RELATORIO.txt (ganho %, etapas, timeframe) e " + nm + ".set (parametros para carregar no MT5).\n")

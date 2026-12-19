@@ -202,22 +202,57 @@ def inject_code(txt):
     return txt, True, w
 
 # ------------------------------------------------------------------ IAs (Claude e Gemini sugerem mudancas; tudo passa pelo MESMO funil)
+_AI = {"off": {}, "gemini_model": None}      # provedor -> (até quando fica desligado, motivo)
+
 def ai_providers():
+    import time as _t
     p = []
-    if os.environ.get("ANTHROPIC_API_KEY"): p.append("Claude")
-    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"): p.append("Gemini")
+    if os.environ.get("ANTHROPIC_API_KEY") and _AI["off"].get("Claude", (0,))[0] < _t.time(): p.append("Claude")
+    if (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")) and _AI["off"].get("Gemini", (0,))[0] < _t.time(): p.append("Gemini")
     return p
 
-def ai_call(prov, prompt):
+def _post(url, headers, body):
+    """POST que mostra o motivo REAL do erro (o corpo da resposta), em vez de só 'HTTPError 400'"""
+    import urllib.request, urllib.error
+    try: return json.loads(urllib.request.urlopen(urllib.request.Request(url, method="POST", headers=headers, data=json.dumps(body).encode()), timeout=90).read())
+    except urllib.error.HTTPError as e:
+        try: det = json.loads(e.read()); det = (det.get("error") or {}); det = det.get("message", str(det)) if isinstance(det, dict) else str(det)
+        except Exception: det = ""
+        raise RuntimeError(f"HTTP {e.code}: {det[:220]}")
+
+def _desliga(prov, minutos, motivo):
+    import time as _t; _AI["off"][prov] = (_t.time() + minutos * 60, motivo)
+
+def _gemini_modelo(key, forcar=False):
+    """acha um modelo Gemini que existe agora (os nomes mudam): usa GEMINI_MODEL se definido; senão lista os modelos da conta e pega um 'flash'"""
+    if os.environ.get("GEMINI_MODEL") and not forcar: return os.environ["GEMINI_MODEL"]
+    if _AI["gemini_model"] and not forcar: return _AI["gemini_model"]
     import urllib.request
+    j = json.loads(urllib.request.urlopen(urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", headers={"x-goog-api-key": key}), timeout=30).read())
+    ok = [m["name"].split("/")[-1] for m in j.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]
+    pref = [m for m in ok if "flash" in m and "lite" not in m and "preview" not in m and "image" not in m and "tts" not in m and "live" not in m] or [m for m in ok if "flash" in m] or ok
+    if not pref: raise RuntimeError("Gemini: nenhum modelo com generateContent para esta chave")
+    _AI["gemini_model"] = sorted(pref, reverse=True)[0]; return _AI["gemini_model"]
+
+def ai_call(prov, prompt):
     if prov == "Claude":
-        req = urllib.request.Request("https://api.anthropic.com/v1/messages", method="POST", headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"},
-                                     data=json.dumps({"model": os.environ.get("LLM_MODEL", "claude-sonnet-5-5"), "max_tokens": 3000, "messages": [{"role": "user", "content": prompt}]}).encode())
-        return json.loads(urllib.request.urlopen(req, timeout=90).read())["content"][0]["text"]
-    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"); mdl = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-    req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent", method="POST", headers={"x-goog-api-key": key, "content-type": "application/json"},
-                                 data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.9}}).encode())
-    return json.loads(urllib.request.urlopen(req, timeout=90).read())["candidates"][0]["content"]["parts"][0]["text"]
+        h = {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"}; last = None
+        for mdl in ([os.environ["LLM_MODEL"]] if os.environ.get("LLM_MODEL") else ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]):
+            try: return _post("https://api.anthropic.com/v1/messages", h, {"model": mdl, "max_tokens": 3000, "messages": [{"role": "user", "content": prompt}]})["content"][0]["text"]
+            except RuntimeError as e:
+                last = e; m = str(e).lower()
+                if "credit" in m or "balance" in m or "billing" in m or "401" in m or "403" in m or "api key" in m:      # sem saldo/chave ruim: não adianta tentar outro modelo
+                    _desliga("Claude", 30, str(e)); raise RuntimeError(f"Claude desligado por 30 min -> {e} (confira o saldo/chave em console.anthropic.com)")
+                if "model" not in m and "404" not in m: break
+        raise last
+    key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"); body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.9}}
+    for tent in range(2):
+        mdl = _gemini_modelo(key, forcar=tent == 1)
+        try: return _post(f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent", {"x-goog-api-key": key, "content-type": "application/json"}, body)["candidates"][0]["content"]["parts"][0]["text"]
+        except RuntimeError as e:
+            if "404" in str(e) and tent == 0 and not os.environ.get("GEMINI_MODEL"): _AI["gemini_model"] = None; continue
+            if any(x in str(e) for x in ("400", "401", "403", "429")): _desliga("Gemini", 15, str(e))
+            raise RuntimeError(f"Gemini ({mdl}) -> {e}")
 
 def ai_prompt(job, n):
     sp = {k: ([lo, hi] if kd not in ("b",) else "bool") for k, (lo, hi, kd) in job.space.items()}; e = job.elite[:1]
