@@ -170,6 +170,7 @@ def exportar_robo(lin, d, payout, saida, log=print, min_val=None):
     ho = [r for r in regras]
     os.makedirs(saida, exist_ok=True)
     txt = MODELO_ROBO.replace("__REGRAS__", json.dumps([dict(seq=r["seq"], preve=r["preve"], tr=round(r["tr"], 4), va=round(r["va"], 4), ho=round(r["ho"], 4)) for r in regras], indent=1)).replace("__PAYOUT__", str(payout))
+    import shutil; shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gale_plano.py"), saida)
     caminho = os.path.join(saida, "robo_iq_eurusd.py"); open(caminho, "w", encoding="utf-8").write(txt)
     log(f"\nROBO PYTHON gerado com {len(regras)} padroes (treino e validacao acima de {p0*100:.1f}%): {caminho}")
     if not regras: log("  nenhum padrao passou nos dois periodos: o robo sai vazio (nao opera) - isso e o resultado honesto.")

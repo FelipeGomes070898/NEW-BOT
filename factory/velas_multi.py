@@ -67,7 +67,7 @@ def pipeline(d, payout=0.85, embaralhar=False, semente=0, log=print):
     best = escolher(Pva, grupos, y[iva], payout)
     out = dict(ms=ms, G=G, grupos=grupos, ang_val={g: dict(taxa=v["taxa"]) for g, v in ang.items()}, itr=itr, iva=iva, iho=iho)
     if not best: log("  nenhum limiar com operações suficientes na validação"); out.update(val=None, ho=None, tc=None, k=None); return out
-    rv, tc, k = best; s_ho = sinal(Pho, grupos, tc, k); rh = resultado(s_ho, y[iho], payout)
+    rv, tc, k = best; s_ho = sinal(Pho, grupos, tc, k); rh = resultado(s_ho, y[iho], payout); out['s_ho'] = s_ho
     out.update(val=rv, ho=rh, tc=tc, k=k, passou=bool(rh["n"] >= 100 and rh["lo"] > 1 / (1 + payout)))
     return out
 
@@ -93,7 +93,14 @@ def rodar(csv, payout=0.85, saida=None, log=print):
         if C["ho"] and C["ho"]["n"]: log(f"  controle {sd+1}: HOLDOUT {C['ho']['taxa']*100:.2f}% em {C['ho']['n']} operações (IC95% {C['ho']['lo']*100:.1f}-{C['ho']['hi']*100:.1f}%)")
     ok = bool(R.get("passou")); veredito = ("HÁ sinal acima do equilíbrio no holdout (confirme em demo antes de acreditar)" if ok else "NÃO há vantagem comprovada")
     log(f"\nVEREDITO: {veredito}.")
-    res = dict(veredito=veredito, passou=ok, equilibrio=p0, velas=len(d), de=str(d["datetime"].iloc[0])[:10], ate=str(d["datetime"].iloc[-1])[:10],
+    galeM = None
+    if R.get("ho") and R["ho"]["n"] > 0:
+        import gale_plano as GP
+        s_ho = R["s_ho"]; sel = np.where(s_ho != 0)[0]; ix = R["iho"][sel]; drc = s_ho[sel].astype(int); op, cl = d["open"].to_numpy(float), d["close"].to_numpy(float)
+        galeM = {"sem gale": GP.simular(op, cl, ix, drc, payout, 0), "1 gale (dobra)": GP.simular(op, cl, ix, drc, payout, 1, "dobra"), "2 gales (dobra 1-2-4)": GP.simular(op, cl, ix, drc, payout, 2, "dobra"), "2 gales (recupera tudo)": GP.simular(op, cl, ix, drc, payout, 2, "recuperar")}
+        for k, v in galeM.items():
+            if v.get("ciclos"): log(f"  GALE {k}: {v['ciclos']} ciclos, ganhos {v['taxa_ciclo']*100:.1f}%, lucro {v['lucro']:+.1f} (x valor base), maior queda {v['drawdown']:.1f}, pior sequência de ciclos perdidos {v['pior_sequencia_perdidos']}, maior entrada {v['maior_entrada']:.1f}x")
+    res = dict(gale=galeM, veredito=veredito, passou=ok, equilibrio=p0, velas=len(d), de=str(d["datetime"].iloc[0])[:10], ate=str(d["datetime"].iloc[-1])[:10],
                angulos={g: R["ang_val"][g]["taxa"] for g in R["ang_val"]}, val=R["val"], ho=R["ho"], conf=(50 + R["tc"] * 100) if R["tc"] is not None else None, k=R["k"],
                controle=[c["ho"] for c in ctl], robo=None)
     if saida:
@@ -101,7 +108,7 @@ def rodar(csv, payout=0.85, saida=None, log=print):
         here = os.path.dirname(os.path.abspath(__file__))
         # o robô só opera se passou no holdout; se não passou, vai com 'modo_aprender=True' (só mostra sinais e confere, sem prometer nada)
         joblib.dump(dict(ms=R["ms"], G=R["G"], grupos=R["grupos"], tc=R["tc"], k=R["k"], payout=payout, passou=ok), os.path.join(saida, "modelo_iq.joblib"), compress=3)
-        shutil.copy(os.path.join(here, "velas_feat.py"), saida)
+        shutil.copy(os.path.join(here, "velas_feat.py"), saida); shutil.copy(os.path.join(here, "gale_plano.py"), saida)
         txt = open(os.path.join(here, "robo_iq_multi_modelo.py"), encoding="utf-8").read().replace("__PAYOUT__", str(payout))
         open(os.path.join(saida, "robo_iq_multi.py"), "w", encoding="utf-8").write(txt); res["robo"] = os.path.join(saida, "robo_iq_multi.py")
         log(f"\nROBÔ PYTHON (multi-ângulo) gerado em: {saida}  (robo_iq_multi.py + modelo_iq.joblib + velas_feat.py: copie os 3 para a mesma pasta no PC)")

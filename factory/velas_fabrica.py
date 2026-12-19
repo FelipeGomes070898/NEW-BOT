@@ -132,9 +132,17 @@ def rodar(csv, payout=0.85, minutos=10, cores=None, saida=None, log=print, prog=
                 if ns:
                     ws = int(((voto[sel] > 0) & up[b:][sel]).sum() + ((voto[sel] < 0) & ~up[b:][sel] & W["val"][b:][sel]).sum()); lo, hi = VFwilson(ws, ns)
                     if agg is None or kmin == 1 or ns >= 100: agg = dict(kmin=kmin, n=ns, w=ws, taxa=ws / ns, lo=lo, hi=hi, roi=(ws * payout - (ns - ws)) / ns)
+        galeR = None
+        if ho and agg:
+            import gale_plano as GP
+            sel = np.where(np.abs(voto) >= agg["kmin"])[0] + b; drc = np.sign(voto[sel - b]).astype(int); op, cl = d["open"].to_numpy(float), d["close"].to_numpy(float)
+            galeR = {"sem gale": GP.simular(op, cl, sel, drc, payout, 0), "1 gale (dobra)": GP.simular(op, cl, sel, drc, payout, 1, "dobra"), "2 gales (dobra 1-2-4)": GP.simular(op, cl, sel, drc, payout, 2, "dobra"), "2 gales (recupera tudo)": GP.simular(op, cl, sel, drc, payout, 2, "recuperar")}
+        if galeR:
+            for k, v in galeR.items():
+                if v.get("ciclos"): log(f"[{nome}] GALE {k}: {v['ciclos']} ciclos, ganhos {v['taxa_ciclo']*100:.1f}%, lucro {v['lucro']:+.1f} (x valor base), maior queda {v['drawdown']:.1f}, pior sequência de ciclos perdidos {v['pior_sequencia_perdidos']}, maior entrada {v['maior_entrada']:.1f}x")
         st["holdout"] = sum(1 for c in ho if c["n_ho"] >= 50 and c["ho"] > p0)
         log(f"[{nome}] no HOLDOUT, regras individuais acima do equilíbrio: {st['holdout']} de {len(ho)}" + (f" | conjunto votando: {agg['n']} operações, acerto {agg['taxa']*100:.2f}% (IC95% {agg['lo']*100:.1f}-{agg['hi']*100:.1f}%)" if agg else ""))
-        out[nome] = dict(st=st, regras=ho, agg=agg, W=dict(conds=W["conds"]), tempo=time.time() - t0)
+        out[nome] = dict(st=st, regras=ho, agg=agg, gale=galeR, W=dict(conds=W["conds"]), tempo=time.time() - t0)
         if prog: prog(dict(fase=nome + " ok", **st, seg=int(time.time() - t0), por_min=0))
     R = out["REAL"]; ctl = out.get("CONTROLE")
     passou = bool(R["agg"] and R["agg"]["n"] >= 100 and R["agg"]["lo"] > p0)
@@ -142,13 +150,13 @@ def rodar(csv, payout=0.85, minutos=10, cores=None, saida=None, log=print, prog=
     log(f"\nCOMPARAÇÃO: regras estáveis por milhão de testes: REAL {por_mi(R['st']):.1f}" + (f" | CONTROLE (só sorte) {por_mi(ctl['st']):.1f}" if ctl else ""))
     veredito = "HÁ regras acima do equilíbrio no holdout (confirme em demo antes de acreditar)" if passou else "NÃO há vantagem comprovada"
     log(f"VEREDITO: {veredito}.")
-    res = dict(veredito=veredito, passou=passou, equilibrio=p0, velas=len(d), testadas=R["st"]["testadas"], funil=R["st"], controle=(ctl["st"] if ctl else None), agg=R["agg"], controle_agg=(ctl["agg"] if ctl else None),
+    res = dict(veredito=veredito, passou=passou, equilibrio=p0, velas=len(d), testadas=R["st"]["testadas"], funil=R["st"], controle=(ctl["st"] if ctl else None), gale=R.get("gale"), agg=R["agg"], controle_agg=(ctl["agg"] if ctl else None),
                top=[dict(txt=_regra_txt(R["W"]["conds"], c["ids"], c["dr"]), tr=c["tr"], n_tr=c["n_tr"], va=c["va"], n_va=c["n_va"], ho=c["ho"], n_ho=c["n_ho"], ped=f"{c['ped_ok']}/{c['ped_n']}") for c in sorted(R["regras"], key=lambda c: -(c["z_tr"] + c["z_va"]))[:20]], robo=None)
     if saida:
         os.makedirs(saida, exist_ok=True)
         regras = [dict(conds=[dict(f=R["W"]["conds"][i][0], lo=(None if R["W"]["conds"][i][1] == -np.inf else R["W"]["conds"][i][1]), hi=(None if R["W"]["conds"][i][2] == np.inf else R["W"]["conds"][i][2])) for i in c["ids"]], dir=c["dr"], tr=round(c["tr"], 4), va=round(c["va"], 4), ho=round(c["ho"], 4), txt=_regra_txt(R["W"]["conds"], c["ids"], c["dr"])) for c in R["regras"]]
         json.dump(dict(regras=regras, passou=passou, payout=payout), open(os.path.join(saida, "regras_iq.json"), "w"), indent=1, ensure_ascii=False)
-        import shutil; here = os.path.dirname(os.path.abspath(__file__)); shutil.copy(os.path.join(here, "velas_feat.py"), saida)
+        import shutil; here = os.path.dirname(os.path.abspath(__file__)); shutil.copy(os.path.join(here, "velas_feat.py"), saida); shutil.copy(os.path.join(here, "gale_plano.py"), saida)
         open(os.path.join(saida, "robo_iq_regras.py"), "w", encoding="utf-8").write(open(os.path.join(here, "robo_iq_regras_modelo.py"), encoding="utf-8").read().replace("__PAYOUT__", str(payout)))
         res["robo"] = os.path.join(saida, "robo_iq_regras.py"); json.dump(res, open(os.path.join(saida, "resultado_fabrica.json"), "w"), indent=1, default=str)
         log(f"\nROBÔ PYTHON (regras) gerado: {saida}/robo_iq_regras.py + regras_iq.json + velas_feat.py ({len(regras)} regras)")

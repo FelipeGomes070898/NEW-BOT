@@ -6,6 +6,7 @@ FONTES DE VELAS:  python robo_iq_eurusd.py mt5          -> MetaTrader 5 aberto n
                   python robo_iq_eurusd.py arquivo.csv  -> CSV datetime,open,high,low,close (reprocessa o historico = teste)
 ATENCAO: padroes de historico podem nao se repetir; sem garantia de lucro. OTC e preco sintetico: este robo foi estudado so no forex aberto."""
 import sys, time, csv, os, datetime as dt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 PAYOUT = __PAYOUT__
 EQUILIBRIO = 1 / (1 + PAYOUT)
 REGRAS = __REGRAS__
@@ -23,43 +24,39 @@ def sinal(cores):
             if r: return r
     return None
 
-class Placar:
-    def __init__(s): s.n = s.w = 0; s.pend = None
-    def fecha(s, c):
-        if s.pend:
-            s.n += 1; ok = (s.pend["preve"] == ("COMPRA" if c == "ALTA" else "VENDA")); s.w += ok
-            lucro = (PAYOUT if ok else -1.0)
-            with open(LOG, "a", newline="") as f: csv.writer(f).writerow([dt.datetime.now().isoformat(timespec="seconds"), s.pend["seq"], s.pend["preve"], c, "ACERTOU" if ok else "ERROU", lucro])
-            print(f"   resultado: previu {s.pend['preve']} -> veio {c}: {'ACERTOU' if ok else 'ERROU'} | placar {s.w}/{s.n} = {s.w/s.n*100:.1f}% (equilibrio {EQUILIBRIO*100:.1f}%)")
-        s.pend = None
+import gale_plano as GP
+GALES = 2          # 0 = sem gale | 1 | 2  (repete a MESMA direção na vela seguinte se perder)
+MODO_GALE = "dobra"      # "dobra": 1, 2, 4  |  "recuperar": cada gale repõe todas as perdas e ainda lucra 1
+BASE = 1.0         # valor da 1ª entrada (o aviso mostra os valores em múltiplos dele)
+def novo_placar(): return GP.Placar(PAYOUT, GALES, MODO_GALE, BASE, LOG)
 
-def processa(cores, pl, hora=""):
-    pl.fecha(cores[-1])
+def processa(cores, o, c, pl, hora=""):
+    pl.fecha(o, c)
+    if not pl.livre(): return
     r = sinal(cores)
     if r:
-        pl.pend = r
         acao = "COMPRA (CALL, vela de ALTA)" if r["preve"] == "COMPRA" else "VENDA (PUT, vela de BAIXA)"
-        print(f"{hora} SINAL: {acao}  [{r['seq'].replace(',', ', ')} = {r['preve']} | treino {r['tr']*100:.1f}% validacao {r['va']*100:.1f}%] expira em 1 min")
+        pl.abrir(r["preve"], f"{hora} {acao} [{r['seq'].replace(',', ', ')} = {r['preve']} | treino {r['tr']*100:.1f}% validacao {r['va']*100:.1f}%] expira em 1 min")
 
 def de_csv(caminho):
     import pandas as pd
     d = pd.read_csv(caminho); d.columns = [c.lower() for c in d.columns]
-    cores = []; pl = Placar()
+    cores = []; pl = novo_placar()
     for o, c in zip(d["open"], d["close"]):
-        cores.append(cor(o, c)); processa(cores[-30:], pl)
-    if pl.n: print(f"\nTESTE NO HISTORICO: {pl.w}/{pl.n} acertos = {pl.w/pl.n*100:.2f}% | equilibrio {EQUILIBRIO*100:.2f}%")
+        cores.append(cor(o, c)); processa(cores[-30:], o, c, pl)
+    if pl.ciclos: print(f"\nTESTE NO HISTORICO (gales={GALES}): {pl.resumo()} | acerto por entrada {pl.acertos}/{pl.entradas} = {pl.acertos/max(pl.entradas,1)*100:.2f}% (equilibrio {EQUILIBRIO*100:.2f}%)")
 
 def de_mt5(simbolo="EURUSD"):
     import MetaTrader5 as mt5
     if not mt5.initialize(): sys.exit("abra o MetaTrader 5 e tente de novo")
-    mt5.symbol_select(simbolo, True); ultimo = None; cores = []; pl = Placar()
+    mt5.symbol_select(simbolo, True); ultimo = None; cores = []; pl = novo_placar()
     print(f"Robo ligado em {simbolo} M1. Regras: {len(REGRAS)}. Ctrl+C para parar.")
     while True:
         r = mt5.copy_rates_from_pos(simbolo, mt5.TIMEFRAME_M1, 1, 12)      # velas FECHADAS (pos 1 = a ultima fechada)
         if r is not None and len(r) and r[-1]["time"] != ultimo:
             if ultimo is None: cores = [cor(x["open"], x["close"]) for x in r]
             else: cores.append(cor(r[-1]["open"], r[-1]["close"]))
-            ultimo = r[-1]["time"]; processa(cores[-30:], pl, dt.datetime.now().strftime("%H:%M:%S"))
+            ultimo = r[-1]["time"]; processa(cores[-30:], r[-1]["open"], r[-1]["close"], pl, dt.datetime.now().strftime("%H:%M:%S"))
         time.sleep(1)
 
 if __name__ == "__main__":
