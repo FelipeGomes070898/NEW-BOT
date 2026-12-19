@@ -36,6 +36,14 @@ button,input{pointer-events:auto}
 #tip{position:absolute;pointer-events:none;background:rgba(15,23,42,.95);border:1px solid #38bdf8;border-radius:8px;padding:5px 8px;font-size:11px;opacity:0;transform:translate(-50%,-130%);z-index:9;max-width:320px}
 .warn{font-size:10.5px;color:#94a3b8}
 
+#iqbtn{position:fixed;right:14px;bottom:60px;z-index:20;background:#f59e0b;color:#111;border:0;border-radius:22px;padding:10px 16px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+#iq{display:none;position:fixed;inset:0;z-index:30;background:rgba(2,6,23,.94);overflow:auto;padding:18px;color:#e2e8f0;font-size:12.5px}
+#iq .w{max-width:1000px;margin:0 auto}#iq h1{font-size:18px;margin:0 0 6px}#iq .row{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+#iq label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#94a3b8}#iq input{background:#0f172a;color:#fff;border:1px solid #334155;border-radius:6px;padding:5px 7px}
+#iq .b{background:#f59e0b;color:#111;border:0;border-radius:8px;padding:8px 14px;font-weight:700;cursor:pointer}#iq .b2{background:#334155;color:#fff}#iq .box{background:#0b1220;border:1px solid #1e293b;border-radius:10px;padding:10px;margin:8px 0}
+#iq table{border-collapse:collapse;width:100%}#iq td,#iq th{border-bottom:1px solid #1e293b;padding:3px 6px;text-align:right;font-size:12px}#iq td:first-child,#iq th:first-child{text-align:left}
+#iq .ok{color:#6ee7b7}#iq .no{color:#fca5a5}#iq pre{white-space:pre-wrap;font-size:11px;color:#94a3b8;overflow:auto;margin:0}#iq .warn{background:#1e293b;border-radius:8px;padding:8px 10px;color:#cbd5e1;margin:8px 0}
+#cpuwarn{display:none;position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:25;background:#7c2d12;color:#fff;border:1px solid #fb923c;border-radius:10px;padding:8px 14px;font-size:12.5px;max-width:720px;text-align:center}
 #mrbtn{position:fixed;right:14px;bottom:14px;z-index:20;background:#0ea5e9;color:#fff;border:0;border-radius:22px;padding:10px 16px;font-weight:700;cursor:pointer;box-shadow:0 4px 18px rgba(0,0,0,.5)}
 #mr{display:none;position:fixed;inset:0;z-index:30;background:rgba(2,6,23,.94);overflow:auto;padding:18px;color:#e2e8f0;font-size:12.5px}
 #mr .w{max-width:1000px;margin:0 auto}#mr h1{font-size:18px;margin:0 0 6px}#mr .row{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
@@ -54,8 +62,15 @@ button,input{pointer-events:auto}
 </style></head>
 <body>
 <canvas id="cv"></canvas>
-<button id="mrbtn" onclick="mrOpen()">🔧 Aprimorar meu robô</button>
+<button id="iqbtn" onclick="iqOpen()">🕯️ Robô IQ Option</button><button id="mrbtn" onclick="mrOpen()">🔧 Aprimorar meu robô</button><div id="cpuwarn"></div>
 <div id="conn"></div>
+<div id="iq"><div class="w">
+ <div style="display:flex;justify-content:space-between;align-items:center"><h1>🕯️ Robô de velas para IQ Option (EURUSD · 1 minuto)</h1><button class="b b2" onclick="iqClose()">✕ fechar</button></div>
+ <div class="warn">Procura no histórico do EURUSD (M1) as sequências de velas que mais acertam a cor da PRÓXIMA vela (C = alta, V = baixa; ex.: V,C,V,C ⇒ C) e gera um robô em Python para rodar no seu PC. Treino → validação → holdout, com teste de controle (dados embaralhados). Só conta DEMO, sem garantia de lucro. OTC é preço sintético da corretora: o estudo vale para o mercado aberto.</div>
+ <div class="box"><div class="row"><label>Payout da corretora (%)<input id="iq-pay" type="number" value="85" style="width:90px"></label><label>Anos de histórico<input id="iq-anos" type="number" value="2" min="1" max="5" style="width:80px"></label>
+  <button class="b" id="iq-go" onclick="iqStart()" style="align-self:flex-end">▶ Gerar robô IQ Option</button><a class="b" id="iq-dl" href="/api/iq/robo" style="display:none;align-self:flex-end;text-decoration:none">⬇ baixar robo_iq_eurusd.py</a></div><div id="iq-msg" class="warn" style="display:none"></div></div>
+ <div id="iq-res"></div><div class="box"><pre id="iq-log" style="max-height:260px">(clique em Gerar)</pre></div>
+</div></div>
 <div id="mr"><div class="w">
  <div style="display:flex;justify-content:space-between;align-items:center"><h1>🔧 Aprimorar meu robô</h1><button class="b b2" onclick="mrClose()">✕ fechar</button></div>
  <div class="warn">Envie o seu EA (.mq5) e as configurações que você usa (.set). O sistema emula o robô em velas M5 do HFM, procura parâmetros melhores e valida com Monte Carlo, vizinhança de parâmetros, custo dobrado e HOLDOUT (maio–nov/2026, nunca visto na busca). A meta diária sobe em escada. No fim você baixa o .mq5 com os valores novos, o .set, o relatório e a curva esperada. O sistema também <b>acrescenta código</b> ao seu robô (filtros de EMA, ADX, horário, ATR, votação de 11 indicadores e correção de vendas), sem apagar nada do original, e usa Claude/Gemini para sugerir ideias.</div>
@@ -231,6 +246,18 @@ function toggleCfg(){const p=document.getElementById('cfgp');const open=p.style.
 window.onload=init;
 
 let mrT=null;
+
+let iqT=null;function iqOpen(){document.getElementById('iq').style.display='block';iqPoll()}function iqClose(){document.getElementById('iq').style.display='none';clearTimeout(iqT)}
+async function iqStart(){const m=document.getElementById('iq-msg');m.style.display='block';m.textContent='iniciando…';try{const r=await fetch('/api/iq/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({payout:+document.getElementById('iq-pay').value,anos:+document.getElementById('iq-anos').value})});const j=await r.json();m.textContent=j.erro?('⚠ '+j.erro):'rodando… (baixar o histórico leva alguns minutos na 1ª vez; depois são ~1 min)'}catch(e){m.textContent='falha de rede: '+e+' — confira o log abaixo'}setTimeout(iqPoll,1500)}
+async function iqPoll(){clearTimeout(iqT);if(document.getElementById('iq').style.display!=='block')return;let j;try{j=await (await fetch('/api/iq/state')).json()}catch(e){iqT=setTimeout(iqPoll,4000);return}
+ document.getElementById('iq-log').textContent=(j.log||[]).join('\n')||'(sem mensagens)';document.getElementById('iq-go').disabled=!!j.rodando;
+ const r=j.res,box=document.getElementById('iq-res');document.getElementById('iq-dl').style.display=r&&r.robo?'inline-block':'none';
+ if(r){const p=x=>(x*100).toFixed(1)+'%',h=r.real.holdout||{};let t=`<div class="box"><b>${r.veredito.startsWith('NAO')?'<span class="no">✖ '+r.veredito+'</span>':'<span class="ok">✔ '+r.veredito+'</span>'}</b><br>${r.velas} velas (${r.de} a ${r.ate}) · ponto de equilíbrio <b>${p(r.equilibrio)}</b> · padrões que passaram treino+validação: <b>${r.real.regras_boas}</b> (por sorte nos controles: ${r.controle.join(', ')})`;
+  if(h.n)t+=`<br>HOLDOUT: ${h.n} operações · acerto ${p(h.taxa)} (IC95% ${p(h.ic_lo)}–${p(h.ic_hi)}) · lucro ${h.lucro>=0?'+':''}${h.lucro.toFixed(1)} entradas`;t+='</div>';
+  t+='<div class="box"><b>Melhores sequências (C = alta, V = baixa)</b><table><tr><th>padrão ⇒ próxima</th><th>treino</th><th>validação</th><th>holdout</th></tr>'+r.tabela.slice(0,15).map(x=>`<tr><td>${x.seq} ⇒ <b>${x.preve}</b></td><td>${p(x.tr)} (${x.n_tr})</td><td class="${x.va>r.equilibrio?'ok':'no'}">${p(x.va)} (${x.n_va})</td><td class="${x.ho>r.equilibrio?'ok':'no'}">${p(x.ho)} (${x.n_ho})</td></tr>`).join('')+'</table></div>';box.innerHTML=t}
+ iqT=setTimeout(iqPoll,j.rodando?2500:6000)}
+function cpuWarn(){const e=document.getElementById('cpuwarn');if(!e||typeof state==='undefined'||!state)return;const n=state.max_cores||1;if(n<=2){e.style.display='block';e.textContent='⚠ Este Colab tem só '+n+' núcleos (máquina T4/grátis). Para usar 12: Ambiente de execução → Alterar tipo de ambiente de execução → escolha a máquina com mais CPU (L4/A100) → reinicie e rode as células de novo.'}else e.style.display='none'}
+setInterval(cpuWarn,3000);
 function mrOpen(){document.getElementById('mr').style.display='block';mrPoll()}
 function mrClose(){document.getElementById('mr').style.display='none';clearTimeout(mrT)}
 function mrB64(f){return new Promise(r=>{const fr=new FileReader();fr.onload=()=>{const a=new Uint8Array(fr.result);let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode.apply(null,a.subarray(i,i+8192));r(btoa(s))};fr.readAsArrayBuffer(f)})}

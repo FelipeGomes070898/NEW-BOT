@@ -25,6 +25,28 @@ F = engine.Factory(max(10, NCPU), procs=CORES)
 WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_days=(0, 1), meta_final=(0, 10000), meta_auto=(0, 1), q_step=(0.01, 0.5), q_auto=(0, 1), q_folds=(0, 5),
           min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1))
 
+IQ = {"rodando": False, "log": [], "res": None, "err": ""}      # robo de velas IQ Option: um trabalho por vez
+
+def iq_start(body):
+    if IQ["rodando"]: return {"erro": "já está rodando"}
+    pay = min(0.99, max(0.5, float(body.get("payout", 85)) / 100 if float(body.get("payout", 85)) > 1 else float(body.get("payout", 0.85)))); anos = int(min(5, max(1, float(body.get("anos", 2)))))
+    IQ.update(rodando=True, log=[], res=None, err="")
+    def lg(m): IQ["log"].append(str(m)); IQ["log"] = IQ["log"][-400:]
+    def go():
+        try:
+            import velas_iq
+            lg("procurando o histórico EURUSD M1…"); csv = velas_iq.achar_csv("EURUSD", anos, lg); lg("histórico: " + csv)
+            saida = os.path.join(HERE, "aprovados", "velas_iq"); IQ["res"] = velas_iq.rodar(csv, pay, saida, lg)
+            try:
+                drv = "/content/drive/MyDrive/Fabrica_de_Robos/velas_iq"
+                if os.path.isdir("/content/drive/MyDrive"):
+                    import shutil; os.makedirs(drv, exist_ok=True); [shutil.copy(os.path.join(saida, f), drv) for f in os.listdir(saida)]; lg("cópia salva no Drive: Fabrica_de_Robos/velas_iq")
+            except Exception as e: lg("Drive: " + repr(e))
+        except Exception as e: IQ["err"] = repr(e); lg("ERRO: " + repr(e))
+        finally: IQ["rodando"] = False
+    threading.Thread(target=go, daemon=True).start()
+    return {"ok": True}
+
 MR = {"job": None, "resume": False}      # aprimorar meu robo: um trabalho por vez
 
 def mr_start(body):
@@ -71,6 +93,11 @@ class H(BaseHTTPRequestHandler):
             if ck.get("fab") != TOKEN and self.headers.get("X-Fab", "") != TOKEN and q.get("k", [""])[0] != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path == "/api/mr/state":
             j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "iniciando" if MR.get("starting") else ("erro: " + MR["err"] if MR.get("err") else "nenhum")}, default=str))
+        if u.path == "/api/iq/state": return self.send(200, json.dumps(dict(rodando=IQ["rodando"], log=IQ["log"][-60:], res=IQ["res"], err=IQ["err"]), default=str))
+        if u.path == "/api/iq/robo":
+            f = os.path.join(HERE, "aprovados", "velas_iq", "robo_iq_eurusd.py")
+            if not os.path.exists(f): return self.send(404, '{"erro":"robô ainda não foi gerado"}')
+            b = open(f, "rb").read(); self.send_response(200); self.send_header("Content-Type", "text/x-python; charset=utf-8"); self.send_header("Content-Disposition", 'attachment; filename="robo_iq_eurusd.py"'); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         if u.path == "/api/mr/zip":
             j = MR["job"]; v = q.get("v", ["V1"])[0]; b = j.zips.get(v) if j else None
             if not b: return self.send(404, '{"erro":"arquivo ainda não existe"}')
@@ -123,6 +150,7 @@ def _post(self):
         body = json.loads(self.rfile.read(n) or b"{}")
     except Exception as e: return self.send(400, json.dumps({"erro": repr(e)}))
     try:
+        if u.path == "/api/iq/start": return self.send(200, json.dumps(iq_start(body)))
         if u.path == "/api/mr/start": return self.send(200, json.dumps(mr_start(body)))
         if u.path == "/api/mr/stop":
             if MR["job"]: MR["job"].stop = True

@@ -20,3 +20,4 @@ def ligar():
     requests.get(f'http://127.0.0.1:8765/api/set?pace=0&min_daily=2&meta_final={META_DIARIA_USD}&bank={BANCA_USD}', headers=H)
     return True
 if ligar(): print(f'fábrica ligada com {nuc} núcleo(s). Rode a próxima célula para abrir o painel fora do Colab.')
+if (os.cpu_count() or 1) <= 2: print(f'\n⚠ ATENÇÃO: este Colab tem só {os.cpu_count()} núcleos (máquina T4/grátis), por isso NUCLEOS não passa disso. Para usar 12: menu Ambiente de execução → Alterar tipo de ambiente de execução → escolha a máquina com mais CPU (L4) → Salvar → rode as células de novo.')

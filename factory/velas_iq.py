@@ -185,23 +185,32 @@ def rodar(csv, payout=0.85, saida=None, log=print):
     for i, c in enumerate(ctl):
         if c["holdout"] and c["holdout"].get("n"): log(f"  controle {i+1} no HOLDOUT: {c['holdout']['taxa']*100:.2f}% em {c['holdout']['n']} operacoes")
     lin = tabela_cores(d, payout, log)
-    if saida: exportar_robo(lin, d, payout, saida, log)
-    veredito = "NAO ha vantagem comprovada" if not (real["holdout"] and real["holdout"].get("passou")) else "ha sinal acima do equilibrio no HOLDOUT (confirme em outro periodo antes de acreditar)"
+    robo = exportar_robo(lin, d, payout, saida, log) if saida else None
+    ok = bool(real["holdout"] and real["holdout"].get("passou"))
+    veredito = "ha sinal acima do equilibrio no HOLDOUT (confirme em outro periodo antes de acreditar)" if ok else "NAO ha vantagem comprovada"
     log(f"\nVEREDITO: {veredito}.")
     if saida:
         os.makedirs(saida, exist_ok=True)
         json.dump(dict(payout=payout, real={k: v for k, v in real.items() if k != "boas"}, padroes=real["boas"], controle_boas=[c["regras_boas"] for c in ctl]), open(os.path.join(saida, "padroes_velas.json"), "w"), indent=1, default=str)
-    return real
+    return dict(real={k: v for k, v in real.items() if k != "boas"}, controle=[c["regras_boas"] for c in ctl], tabela=lin[:20], veredito=veredito, robo=robo, velas=len(d),
+                de=str(d["datetime"].iloc[0])[:10], ate=str(d["datetime"].iloc[-1])[:10], equilibrio=1 / (1 + payout))
+
+def achar_csv(simbolo="EURUSD", anos=2, log=print):
+    """procura o historico M1; se nao achar baixa (Dukascopy, ou HistData se a primeira nao responder)"""
+    here = os.path.dirname(os.path.abspath(__file__)); raiz = os.path.dirname(here)
+    for c in (f"/content/dados_pares/{simbolo}_M1.csv", os.path.join(raiz, f"{simbolo}_M1.csv"), os.path.join(here, f"{simbolo}_M1.csv")):
+        if os.path.exists(c) and os.path.getsize(c) > 5_000_000: return c
+    sys.path.insert(0, os.path.join(raiz, "ferramentas")); import baixar_dados as BD
+    pasta = "/content/dados_pares" if os.path.isdir("/content") else os.path.join(raiz, "dados_pares"); os.makedirs(pasta, exist_ok=True)
+    log(f"baixando {anos} ano(s) de {simbolo} M1 (pode levar alguns minutos)...")
+    if BD.testar_fonte(): BD.baixar_forex(simbolo, anos, pasta, BD.TZ_BROKER, 0, 10, log=log)
+    else: BD.baixar_forex_histdata(simbolo, anos, pasta, BD.TZ_BROKER, log=log)
+    return os.path.join(pasta, f"{simbolo}_M1.csv")
 
 def rodar_colab(PAYOUT=0.85, ANOS=2, SIMBOLO="EURUSD"):
     """usado pela celula 8 do notebook: baixa o historico (se faltar) e roda"""
     root = globals().get("ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    csv = f"/content/dados_pares/{SIMBOLO}_M1.csv"
-    if not os.path.exists(csv):
-        sys.path.insert(0, os.path.join(root, "ferramentas")); import baixar_dados as BD
-        os.makedirs("/content/dados_pares", exist_ok=True)
-        ok = BD.testar_fonte()
-        (BD.baixar_forex if ok else BD.baixar_forex_histdata)(*( (SIMBOLO, ANOS, "/content/dados_pares", BD.TZ_BROKER, 0, 10) if ok else (SIMBOLO, ANOS, "/content/dados_pares", BD.TZ_BROKER) ))
+    csv = achar_csv(SIMBOLO, ANOS)
     saida = os.path.join(root, "factory", "aprovados", "velas_iq")
     r = rodar(csv, PAYOUT, saida)
     drv = "/content/drive/MyDrive/Fabrica_de_Robos/velas_iq"
