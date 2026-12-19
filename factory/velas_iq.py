@@ -203,8 +203,11 @@ def achar_csv(simbolo="EURUSD", anos=2, log=print):
     sys.path.insert(0, os.path.join(raiz, "ferramentas")); import baixar_dados as BD
     pasta = "/content/dados_pares" if os.path.isdir("/content") else os.path.join(raiz, "dados_pares"); os.makedirs(pasta, exist_ok=True)
     log(f"baixando {anos} ano(s) de {simbolo} M1 (pode levar alguns minutos)...")
-    if BD.testar_fonte(): BD.baixar_forex(simbolo, anos, pasta, BD.TZ_BROKER, 0, 10, log=log)
-    else: BD.baixar_forex_histdata(simbolo, anos, pasta, BD.TZ_BROKER, log=log)
+    try: BD.baixar_forex_histdata(simbolo, anos, pasta, BD.TZ_BROKER, log=log)      # velas M1 prontas (rapido: 1 arquivo por mes)
+    except Exception as e:
+        log("HistData falhou (" + repr(e)[:80] + "); tentando Dukascopy (ticks, bem mais lento)")
+        BD.baixar_forex(simbolo, anos, pasta, BD.TZ_BROKER, 0, 10, log=log)
+    if not os.path.exists(os.path.join(pasta, f"{simbolo}_M1.csv")): raise RuntimeError("nao consegui baixar o historico do " + simbolo)
     return os.path.join(pasta, f"{simbolo}_M1.csv")
 
 def rodar_colab(PAYOUT=0.85, ANOS=2, SIMBOLO="EURUSD"):
