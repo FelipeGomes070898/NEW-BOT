@@ -1,5 +1,9 @@
 # Liga a fabrica (celula 3 do notebook executa este arquivo)
 import subprocess, time, requests, os, secrets
+# se a célula 1 (configuração) não foi rodada nesta sessão do Colab, usa valores padrão em vez de dar NameError
+NUCLEOS = globals().get('NUCLEOS', 12)
+META_DIARIA_USD = globals().get('META_DIARIA_USD', 30)
+BANCA_USD = globals().get('BANCA_USD', 1000)
 nuc = max(1, min(int(NUCLEOS), (os.cpu_count() or 1) - (1 if (os.cpu_count() or 1) > 2 else 0)))      # deixa 1 nucleo livre p/ o painel/tunel responderem rapido
 SENHA = secrets.token_urlsafe(16)      # senha do painel: só quem tem o link completo entra
 subprocess.run(['pkill', '-f', 'server.py 8765'], capture_output=True); time.sleep(2)      # derruba servidor de uma execucao anterior (senão ele segura a porta com a senha antiga e o painel dá 'acesso negado')
