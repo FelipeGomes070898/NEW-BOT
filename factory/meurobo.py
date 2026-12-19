@@ -230,9 +230,11 @@ def _gemini_modelo(key, forcar=False):
     import urllib.request
     j = json.loads(urllib.request.urlopen(urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", headers={"x-goog-api-key": key}), timeout=30).read())
     ok = [m["name"].split("/")[-1] for m in j.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]
-    pref = [m for m in ok if "flash" in m and "lite" not in m and "preview" not in m and "image" not in m and "tts" not in m and "live" not in m] or [m for m in ok if "flash" in m] or ok
+    import re as _re
+    est = [m for m in ok if _re.fullmatch(r"gemini-\d+(\.\d+)?-flash", m)]      # só modelos estáveis de texto (nada de omni/preview/image/live)
+    pref = sorted(est, key=lambda m: float(_re.findall(r"\d+(?:\.\d+)?", m)[0])) or [m for m in ok if "flash" in m and not any(x in m for x in ("omni", "preview", "image", "tts", "live", "lite", "exp"))] or ok
     if not pref: raise RuntimeError("Gemini: nenhum modelo com generateContent para esta chave")
-    _AI["gemini_model"] = sorted(pref, reverse=True)[0]; return _AI["gemini_model"]
+    _AI["gemini_model"] = pref[len(pref) // 2] if len(pref) > 2 else pref[-1]; return _AI["gemini_model"]
 
 def ai_call(prov, prompt):
     if prov == "Claude":
@@ -251,7 +253,8 @@ def ai_call(prov, prompt):
         try: return _post(f"https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent", {"x-goog-api-key": key, "content-type": "application/json"}, body)["candidates"][0]["content"]["parts"][0]["text"]
         except RuntimeError as e:
             if "404" in str(e) and tent == 0 and not os.environ.get("GEMINI_MODEL"): _AI["gemini_model"] = None; continue
-            if any(x in str(e) for x in ("400", "401", "403", "429")): _desliga("Gemini", 15, str(e))
+            if "429" in str(e): _desliga("Gemini", 60, str(e)); _AI["gemini_model"] = None      # cota do plano gratuito acabou: espera 1 h
+            elif any(x in str(e) for x in ("400", "401", "403")): _desliga("Gemini", 15, str(e))
             raise RuntimeError(f"Gemini ({mdl}) -> {e}")
 
 def ai_prompt(job, n):
