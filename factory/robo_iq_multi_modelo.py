@@ -43,7 +43,7 @@ def avisa(d, pl, hora=""):
 
 def de_csv(caminho):
     d = VF.carregar_csv(caminho); pl = Placar(); n = len(d)
-    ini = max(300, n - 20000)       # reprocessa as últimas 20 mil velas (mais rápido)
+    ini = max(300, n - 3000)       # reprocessa as últimas 3 mil velas (mais rápido)
     for i in range(ini, n, 1):
         avisa(d.iloc[max(0, i - 1500):i + 1].reset_index(drop=True), pl)
     if pl.n: print(f"\nTESTE NO HISTÓRICO: {pl.w}/{pl.n} = {pl.w/pl.n*100:.2f}% | equilíbrio {EQ*100:.2f}%")
