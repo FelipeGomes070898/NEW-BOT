@@ -135,6 +135,46 @@ def pipeline(d, payout=0.85, log=print, embaralhar=False, semente=0):
     r_ho = relatorio(d, chaves, alvo, validos, boas, idx_ho, payout, "HOLDOUT (so os que passaram treino+validacao)", log) if boas else (log("  HOLDOUT: nenhum padrao sobreviveu ao treino+validacao") or {})
     return dict(regras_treino=len(regras), regras_boas=len(boas), validacao=r_va, holdout=r_ho, boas=boas, p0=p0)
 
+
+def pad_str(cod, k):
+    """codigo -> texto C/V do mais antigo ao mais novo (C = vela de alta, V = vela de baixa)"""
+    return ",".join("C" if (cod >> i) & 1 else "V" for i in range(k - 1, -1, -1))
+
+def tabela_cores(d, payout=0.85, log=print, kmax=6, top=15):
+    """ranking simples no formato do usuario: C,V,C,V => C  (so sequencias de cores), com treino/validacao/holdout separados"""
+    chaves, alvo, validos = caracteristicas(d)
+    n = len(d); a, b = int(n * 0.6), int(n * 0.8); p0 = 1 / (1 + payout); lin = []
+    for k in range(2, kmax + 1):
+        v = chaves[f"cores{k}"]
+        def st(lo, hi, cod, dire):
+            m = validos[lo:hi] & (v[lo:hi] == cod); y = alvo[lo:hi][m]; nn = int(m.sum())
+            return nn, (int((y == dire).sum()) / nn if nn else 0.0)
+        for cod in range(2 ** k):
+            n1, g = st(0, a, cod, 1); dire = 1 if g >= 0.5 else 0
+            if n1 < 300: continue
+            tr = max(g, 1 - g); n2, t2 = st(a, b, cod, dire); n3, t3 = st(b, n, cod, dire)
+            lin.append(dict(k=k, cod=cod, seq=pad_str(cod, k), preve="C" if dire else "V", n_tr=n1, tr=tr, n_va=n2, va=t2, n_ho=n3, ho=t3))
+    lin.sort(key=lambda r: -r["tr"])
+    log(f"\nMELHORES SEQUENCIAS (ordenadas pelo TREINO; equilibrio {p0*100:.2f}%)  formato: velas anteriores => proxima")
+    for r in lin[:top]:
+        log(f"  {r['seq']:<14} => {r['preve']} | treino {r['tr']*100:.1f}% ({r['n_tr']}) | validacao {r['va']*100:.1f}% ({r['n_va']}) | holdout {r['ho']*100:.1f}% ({r['n_ho']})")
+    return lin
+
+MODELO_ROBO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_modelo.py")).read() if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_modelo.py")) else ""
+
+def exportar_robo(lin, d, payout, saida, log=print, min_val=None):
+    """gera robo_iq_eurusd.py (Python para rodar no PC) com os padroes C/V que passaram em treino E validacao"""
+    p0 = 1 / (1 + payout); min_val = min_val or p0
+    regras = [r for r in lin if r["tr"] > p0 + 0.01 and r["va"] > p0 and r["n_va"] >= 100]
+    regras = sorted(regras, key=lambda r: -(r["tr"] + r["va"]))[:30]
+    ho = [r for r in regras]
+    os.makedirs(saida, exist_ok=True)
+    txt = MODELO_ROBO.replace("__REGRAS__", json.dumps([dict(seq=r["seq"], preve=r["preve"], tr=round(r["tr"], 4), va=round(r["va"], 4), ho=round(r["ho"], 4)) for r in regras], indent=1)).replace("__PAYOUT__", str(payout))
+    caminho = os.path.join(saida, "robo_iq_eurusd.py"); open(caminho, "w", encoding="utf-8").write(txt)
+    log(f"\nROBO PYTHON gerado com {len(regras)} padroes (treino e validacao acima de {p0*100:.1f}%): {caminho}")
+    if not regras: log("  nenhum padrao passou nos dois periodos: o robo sai vazio (nao opera) - isso e o resultado honesto.")
+    return caminho
+
 def rodar(csv, payout=0.85, saida=None, log=print):
     d = carregar(csv)
     log(f"=== PADROES DE VELAS (proxima vela de 1 min) | payout {payout*100:.0f}% | equilibrio {100/(1+payout):.2f}% ===")
@@ -144,6 +184,8 @@ def rodar(csv, payout=0.85, saida=None, log=print):
     log(f"  padroes que passam treino+validacao por SORTE: {[c['regras_boas'] for c in ctl]}  (vs {real['regras_boas']} nos dados reais)")
     for i, c in enumerate(ctl):
         if c["holdout"] and c["holdout"].get("n"): log(f"  controle {i+1} no HOLDOUT: {c['holdout']['taxa']*100:.2f}% em {c['holdout']['n']} operacoes")
+    lin = tabela_cores(d, payout, log)
+    if saida: exportar_robo(lin, d, payout, saida, log)
     veredito = "NAO ha vantagem comprovada" if not (real["holdout"] and real["holdout"].get("passou")) else "ha sinal acima do equilibrio no HOLDOUT (confirme em outro periodo antes de acreditar)"
     log(f"\nVEREDITO: {veredito}.")
     if saida:
@@ -164,7 +206,7 @@ def rodar_colab(PAYOUT=0.85, ANOS=2, SIMBOLO="EURUSD"):
     r = rodar(csv, PAYOUT, saida)
     drv = "/content/drive/MyDrive/Fabrica_de_Robos/velas_iq"
     if os.path.isdir("/content/drive/MyDrive"):
-        import shutil; os.makedirs(drv, exist_ok=True); shutil.copy(os.path.join(saida, "padroes_velas.json"), drv)
+        import shutil; os.makedirs(drv, exist_ok=True); [shutil.copy(os.path.join(saida, f), drv) for f in ("padroes_velas.json", "robo_iq_eurusd.py") if os.path.exists(os.path.join(saida, f))]
     return r
 
 if __name__ == "__main__":
