@@ -752,7 +752,7 @@ class Factory:
     def __init__(self, workers=10, procs=0):
         self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.newk = []; self.chunk = 0; self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.holdok = []; self.hold_n = 0; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
-        self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.elite_d = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
+        self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.elite_d = []; self.elite_late = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
 
     def learn_update(self, spec, t0):
         """aprende com o TREINO de cada robo (mesmo os que falharam): media de R por familia, filtro, alvo, stop, grid e por HORA do dia"""
@@ -816,6 +816,7 @@ class Factory:
             while self.paused and not self.stop: time.sleep(0.2)
             with self.lock: self.rid += 1; rid = self.rid
             if self.queue: spec = self.queue.pop(0); origem = spec.pop("_o", "LLM")
+            elif self.elite_late and rng.random() < 0.35: spec = mutate(rng.choice(self.elite_late[:25])[1], rng); origem = "evolução dos quase-aprovados"      # foco: robôs que passaram mais etapas do funil
             elif self.elite_d and rng.random() < self.evolve * 0.6: spec = mutate(rng.choice(self.elite_d[:15])[1], rng); origem = "evolução por dias+"      # busca melhorar o % de dias positivos a partir dos melhores
             elif self.elite and rng.random() < self.evolve: spec = mutate(rng.choice(self.elite)[1], rng); origem = "evolução"
             elif (self.counts["gerados"] + self.carried) > 150 and rng.random() < self.learn_p: spec = self.learned_spec(rng); origem = "aprendizado"
@@ -839,6 +840,9 @@ class Factory:
                 with self.lock: self.pend.append(f"{k:012x} {verdict[:60]}")
             tks = [x for x in stages if x[0] == "TICKS REAIS"]
             if tks: self.learn_ticks(spec, tks[0][1])
+            prof = sum(1 for x in stages if x[1])      # quantas etapas do funil este robô passou
+            if prof >= 4 and not verdict.startswith("APROVADO"):
+                with self.lock: self.elite_late.append((prof, spec)); self.elite_late = sorted(self.elite_late, key=lambda x: -x[0])[:40]
             etp = [[x[0], bool(x[1]), str(x[2])[:260]] for x in stages]
             qs = next((x[3] for x in stages if x[0] == "QUALIDADE" and isinstance(x[3], dict) and "dpos" in x[3]), None); dpos_r = qs["dpos"] if qs else None
             if qs and qs.get("pf", 0) >= 1.0 and qs.get("n", 0) >= 150:
@@ -975,7 +979,9 @@ class Factory:
         if not r.get("etapas"): L.append("  (detalhes por etapa indisponíveis para este robô; veja o .json)")
         L += ["", "CRITÉRIOS USADOS NESTA FÁBRICA", "  " + ", ".join(f"{k}={CFG[k]}" for k in ("min_daily", "q_pf", "q_sharpe", "q_trades", "q_months", "q_days", "q_folds", "min_pf", "min_oos_is", "exec_stress", "haircut") if k in CFG),
               "", "PARAMETROS DO EA (também no arquivo " + nm + ".set)"] + [f"  {k} = {v.split('//')[0].strip()}" for k, v in inputs]
-        L += ["", "COMO USAR", "  1) Copie Experts/ para MQL5/Experts e Include/ para MQL5/Include; compile no MetaEditor.", "  2) Abra um gráfico XAUUSD M5 em conta DEMO e arraste o EA. Em Entradas, 'Carregar' e escolha o arquivo .set.",
+        try: L += ["", "PRÉ-VOO (o que o robô deve fazer no MT5, calculado nos dados reais)"] + self.preflight(r["spec"], {k: v.split("//")[0].strip() for k, v in inputs})
+        except Exception as ex: L += ["", "PRÉ-VOO indisponível: " + repr(ex)]
+        L += ["", "COMO USAR", "  1) Copie Experts/ para MQL5/Experts e Include/ para MQL5/Include; compile no MetaEditor.", "  2) Abra um gráfico XAUUSD (qualquer timeframe) em conta DEMO e arraste o EA. Em Entradas, 'Carregar' e escolha o arquivo .set.",
               "  3) Teste antes no Testador de Estratégias com 'cada tick baseado em ticks reais'. Nenhum resultado garante lucro; o MT5 pode divergir da simulação."]
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -984,6 +990,24 @@ class Factory:
             z.writestr("RELATORIO.txt", "\n".join(L).encode("utf-8-sig")); z.writestr(nm + ".json", json.dumps(r, ensure_ascii=False, indent=1, default=str))
             z.writestr("LEIA-ME.txt", ("ROBO APROVADO em todos os testes da fabrica." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + str(r.get("stopped")) + " (" + str(r.get("why")) + ").") + "\nVeja RELATORIO.txt (ganho %, etapas, timeframe) e " + nm + ".set (parametros para carregar no MT5).\n")
         return nm, buf.getvalue()
+
+    def preflight(self, spec, inp):
+        """verifica, antes de você usar, se o EA deveria operar: sinais recentes (6 meses), spread, risco da cesta e dicas do testador do MT5"""
+        d = data(); li, si = spec_masks(spec); sig = np.r_[li, si]; cut = d.idx.searchsorted(d.idx[-1] - pd.Timedelta(days=180)); rec = sig[sig >= cut]
+        out = [f"  sinais nos últimos 6 meses (depois de filtros e horas): {len(rec)} (≈ {len(rec) / 6:.0f} por mês)"]
+        if len(rec): out.append(f"  sinais com spread acima de 0,6 x ATR (o EA não entra): {(d.S[rec] / d.A[rec] > 0.6).mean() * 100:.1f}%")
+        else: out.append("  ATENÇÃO: nenhum sinal recente — o robô quase não opera nesse período.")
+        lot = float(inp.get("InpLot", 0.01) or 0.01)
+        if "InpLevels" in inp:
+            f = lambda k, dflt=0.0: float(inp.get(k, dflt) or dflt); units = lambda j: (j + 1 if inp.get("InpLinear") == "true" else max(1, round(f("InpMult", 1) ** j)))
+            off = lambda j: sum(f("InpStepGrow", 1) ** q for q in range(j)) * f("InpStepAtr"); lv = int(f("InpLevels")); v2 = inp.get("InpV2") == "true"; pir = inp.get("InpPyramid") == "true"
+            risk_atr = sum(units(j) * (f("InpBasketSl") * f("InpBasketTp") if v2 else (off(j) + f("InpBasketSl") if pir else off(lv - 1) - off(j) + f("InpBasketSl"))) for j in range(lv))
+            atr = float(np.nanmedian(d.A[-20000:])); usd = risk_atr * atr * 100 * lot
+            out.append(f"  perda máxima de uma cesta com lote {lot}: ≈ US${usd:.0f} (ATR típico US${atr:.2f}). Compare com a sua banca; o limite InpMaxRiskPct vem DESLIGADO (0).")
+        out += ["  no MT5: Testador -> símbolo XAUUSD (o mesmo nome da sua corretora), modelo 'cada tick baseado em ticks reais', conta DEMO/hedging, depósito igual à banca.",
+                "  comece o teste 10+ dias ANTES do período que quer avaliar (o robô lê 2600 velas M5 de histórico). Qualquer timeframe serve.",
+                "  se não operar: abra a aba 'Diário/Experts' e procure FAB-DIAG: cada linha diz por que não operou (histórico, spread, hora, filtro, risco)."]
+        return out
 
     def load_memory(self, d):
         """carrega o que ja foi testado e o que foi aprendido em sessoes anteriores (pasta d)"""

@@ -310,13 +310,13 @@ input int    InpFilter2   = {f2};      // filtro 2: {f2name}
 input double InpTpAtr     = {tp};
 input double InpSlAtr     = {sl};
 input int    InpMaxBars   = 48;        // saida por tempo (barras M5)
-input int    InpMaxSpreadPts = 80;     // nao entra se spread (pontos) maior
+input double InpMaxSpreadAtr = 0.6;   // nao entra se o spread for maior que X x ATR (0 = sem limite; antes era em pontos e travava corretoras com 3 digitos)
 input bool   InpAllowReal = false;     // so conta DEMO por padrao
 CTrade trade; datetime lastBar = 0;
 int OnInit()
 {
    if(!InpAllowReal && AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO) { Print("Robo da fabrica: so roda em conta DEMO (InpAllowReal=false)"); return INIT_FAILED; }
-   if(_Period != PERIOD_M5) { Print("Use o grafico M5"); return INIT_FAILED; }
+   if(_Period != PERIOD_M5) Print("FAB-DIAG: aviso - o robo usa velas M5 por dentro, entao funciona em qualquer timeframe do grafico/testador.");
    trade.SetExpertMagicNumber(InpMagic); return INIT_SUCCEEDED;
 }
 void CloseOld()
@@ -326,22 +326,32 @@ void CloseOld()
      if(TimeCurrent() - (datetime)PositionGetInteger(POSITION_TIME) >= InpMaxBars * 300) trade.PositionClose(tk); }
 }
 bool HasPos() { for(int i = 0; i < PositionsTotal(); i++) { ulong tk = PositionGetTicket(i); if(PositionSelectByTicket(tk) && PositionGetInteger(POSITION_MAGIC) == InpMagic && PositionGetString(POSITION_SYMBOL) == _Symbol) return true; } return false; }
+int dgBars = 0, dgNoHist = 0, dgSpread = 0, dgHour = 0, dgDay = 0, dgNoSig = 0, dgFilt = 0, dgRisk = 0, dgOrders = 0; datetime dgLast = 0;
+void DiagPrint()
+{  // resumo a cada 24h no diario (aba Experts): mostra POR QUE o robo nao operou
+   if(dgLast == 0) dgLast = TimeCurrent();
+   if(TimeCurrent() - dgLast < 86400) return;
+   dgLast = TimeCurrent();
+   PrintFormat("FAB-DIAG 24h: barras=%d sem_historico=%d spread_alto=%d hora_bloqueada=%d dia_bloqueado=%d sem_sinal=%d filtro_bloqueou=%d risco_bloqueou=%d ordens=%d", dgBars, dgNoHist, dgSpread, dgHour, dgDay, dgNoSig, dgFilt, dgRisk, dgOrders);
+   dgBars = 0; dgNoHist = 0; dgSpread = 0; dgHour = 0; dgDay = 0; dgNoSig = 0; dgFilt = 0; dgRisk = 0; dgOrders = 0;
+}
 void OnTick()
 {
    CloseOld();
-   datetime bar = iTime(_Symbol, PERIOD_M5, 0); if(bar == lastBar) return; lastBar = bar;
+   datetime bar = iTime(_Symbol, PERIOD_M5, 0); if(bar == lastBar) return; lastBar = bar; dgBars++; DiagPrint();
    if(HasPos()) return;
-   if((int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > InpMaxSpreadPts) return;
-   if(!LoadBars()) return;
-   { MqlDateTime tt; TimeToStruct(R[NB - 1].time, tt); if(((InpHoursMask >> tt.hour) & 1) == 0) return; }
-   if(DayBlocked(InpMagic, InpDayGain, InpDayLoss)) return;
-   int sg = Signal(InpFam, InpN, InpLvl, InpF, InpS, InpG, InpA, InpB, InpK, InpThr, InpAdx); if(sg == 0) return;
-   if(InpFam2 >= 0 && Signal(InpFam2, InpN2, InpLvl2, InpF2, InpS2, InpG2, InpA2, InpB2, InpK2, InpThr2, InpAdx2) != sg) return;
-   if(!FilterOk(InpFilter1, sg) || !FilterOk(InpFilter2, sg)) return;
+   if(!LoadBars()) { dgNoHist++; if(dgNoHist == 1 || dgNoHist % 288 == 0) Print("FAB-DIAG: historico M5 insuficiente (precisa de ", NB, " barras M5, ~9 dias). No testador comece 10+ dias antes do periodo e baixe o historico do XAUUSD."); return; }
+   if(InpMaxSpreadAtr > 0 && (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * _Point > InpMaxSpreadAtr * gAtr[NB - 1]) { dgSpread++; return; }
+   { MqlDateTime tt; TimeToStruct(R[NB - 1].time, tt); if(((InpHoursMask >> tt.hour) & 1) == 0) { dgHour++; return; } }
+   if(DayBlocked(InpMagic, InpDayGain, InpDayLoss)) { dgDay++; return; }
+   int sg = Signal(InpFam, InpN, InpLvl, InpF, InpS, InpG, InpA, InpB, InpK, InpThr, InpAdx); if(sg == 0) { dgNoSig++; return; }
+   if(InpFam2 >= 0 && Signal(InpFam2, InpN2, InpLvl2, InpF2, InpS2, InpG2, InpA2, InpB2, InpK2, InpThr2, InpAdx2) != sg) { dgNoSig++; return; }
+   if(!FilterOk(InpFilter1, sg) || !FilterOk(InpFilter2, sg)) { dgFilt++; return; }
    double atr = gAtr[NB - 1], ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK), bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    double tpd = InpTpAtr * atr, sld = InpSlAtr * atr;
    double bal = AccountInfoDouble(ACCOUNT_BALANCE); double tv = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE_LOSS), ts = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
    if(tv > 0 && ts > 0 && sld / ts * tv * InpLot > bal) { Print("Saldo menor que a perda no stop: nao opera"); return; }
+   dgOrders++;
    if(sg > 0) trade.Buy(InpLot, _Symbol, ask, NormalizeDouble(ask - sld, _Digits), NormalizeDouble(ask + tpd, _Digits), "FAB");
    else       trade.Sell(InpLot, _Symbol, bid, NormalizeDouble(bid + sld, _Digits), NormalizeDouble(bid - tpd, _Digits), "FAB");
 }
@@ -382,8 +392,8 @@ input int    InpMaxBars   = {gmb};      // saida por tempo (barras M5)
 input bool   InpV2        = {gv2};      // MODO GridRSI v2: cada ordem com TP e SL proprios (SL = InpBasketSl x TP); InpBasketTp = TP da ordem (x ATR)
 input double InpBasketStopPct = {gbs};  // v2: fecha TUDO se a perda flutuante passar X% do saldo
 input int    InpPauseHours = {gpause};  // v2: horas de pausa apos o stop de cesta
-input int    InpMaxSpreadPts = 80;
-input double InpMaxRiskPct = 3.0;     // limite de RISCO por cesta (% do saldo): perda maxima da cesta nao pode passar disso
+input double InpMaxSpreadAtr = 0.6;   // nao entra se o spread for maior que X x ATR (0 = sem limite)
+input double InpMaxRiskPct = 0.0;     // limite de RISCO por cesta (% do saldo): 0 = desligado (antes 3% bloqueava TODAS as entradas em silencio quando o lote era alto)
 input bool   InpAllowReal = false;     // so conta DEMO por padrao
 CTrade trade; datetime gPause = 0; datetime lastBar = 0, gStart = 0; double gE0 = 0, gbAtr = 0; int gDir = 0, gNext = 0; bool gTrail = false; double gRun = 0;
 int Units(int j) { if(InpLinear) return j + 1; return (int)MathMax(1, MathRound(MathPow(InpMult, j))); }
@@ -393,7 +403,7 @@ double Vol(int j) { double st = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP), v
 int OnInit()
 {
    if(!InpAllowReal && AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO) { Print("Robo da fabrica: so roda em conta DEMO"); return INIT_FAILED; }
-   if(_Period != PERIOD_M5) { Print("Use o grafico M5"); return INIT_FAILED; }
+   if(_Period != PERIOD_M5) Print("FAB-DIAG: aviso - o robo usa velas M5 por dentro, entao funciona em qualquer timeframe do grafico/testador.");
    trade.SetExpertMagicNumber(InpMagic); string k = "FAB" + (string)InpMagic;
    if(GlobalVariableCheck(k + "dir")) { gDir = (int)GlobalVariableGet(k + "dir"); gE0 = GlobalVariableGet(k + "e0"); gbAtr = GlobalVariableGet(k + "atr"); gStart = (datetime)GlobalVariableGet(k + "t0"); gNext = (int)GlobalVariableGet(k + "nx"); gTrail = GlobalVariableGet(k + "tr") > 0; gRun = GlobalVariableGet(k + "run"); }
    return INIT_SUCCEEDED;
@@ -410,6 +420,15 @@ void CloseAll()
 {
    for(int i = PositionsTotal() - 1; i >= 0; i--) { ulong tk = PositionGetTicket(i); if(PositionSelectByTicket(tk) && PositionGetInteger(POSITION_MAGIC) == InpMagic) trade.PositionClose(tk); }
    gDir = 0; gNext = 0; gTrail = false; Save();
+}
+int dgBars = 0, dgNoHist = 0, dgSpread = 0, dgHour = 0, dgDay = 0, dgNoSig = 0, dgFilt = 0, dgRisk = 0, dgOrders = 0; datetime dgLast = 0;
+void DiagPrint()
+{  // resumo a cada 24h no diario (aba Experts): mostra POR QUE o robo nao operou
+   if(dgLast == 0) dgLast = TimeCurrent();
+   if(TimeCurrent() - dgLast < 86400) return;
+   dgLast = TimeCurrent();
+   PrintFormat("FAB-DIAG 24h: barras=%d sem_historico=%d spread_alto=%d hora_bloqueada=%d dia_bloqueado=%d sem_sinal=%d filtro_bloqueou=%d risco_bloqueou=%d ordens=%d", dgBars, dgNoHist, dgSpread, dgHour, dgDay, dgNoSig, dgFilt, dgRisk, dgOrders);
+   dgBars = 0; dgNoHist = 0; dgSpread = 0; dgHour = 0; dgDay = 0; dgNoSig = 0; dgFilt = 0; dgRisk = 0; dgOrders = 0;
 }
 void OnTick()
 {
@@ -468,20 +487,21 @@ void OnTick()
       if(TimeCurrent() - gStart >= InpMaxBars * 300) CloseAll();
       return;
    }
-   datetime bar = iTime(_Symbol, PERIOD_M5, 0); if(bar == lastBar) return; lastBar = bar;
-   if((int)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) > InpMaxSpreadPts) return;
-   if(!LoadBars()) return;
-   { MqlDateTime tt; TimeToStruct(R[NB - 1].time, tt); if(((InpHoursMask >> tt.hour) & 1) == 0) return; }
-   if(DayBlocked(InpMagic, InpDayGain, InpDayLoss)) return;
-   int sg = Signal(InpFam, InpN, InpLvl, InpF, InpS, InpG, InpA, InpB, InpK, InpThr, InpAdx); if(sg == 0) return;
-   if(InpFam2 >= 0 && Signal(InpFam2, InpN2, InpLvl2, InpF2, InpS2, InpG2, InpA2, InpB2, InpK2, InpThr2, InpAdx2) != sg) return;
-   if(!FilterOk(InpFilter1, sg) || !FilterOk(InpFilter2, sg)) return;
+   datetime bar = iTime(_Symbol, PERIOD_M5, 0); if(bar == lastBar) return; lastBar = bar; dgBars++; DiagPrint();
+   if(!LoadBars()) { dgNoHist++; if(dgNoHist == 1 || dgNoHist % 288 == 0) Print("FAB-DIAG: historico M5 insuficiente (precisa de ", NB, " barras M5, ~9 dias). No testador comece 10+ dias antes do periodo e baixe o historico do XAUUSD."); return; }
+   if(InpMaxSpreadAtr > 0 && (double)SymbolInfoInteger(_Symbol, SYMBOL_SPREAD) * _Point > InpMaxSpreadAtr * gAtr[NB - 1]) { dgSpread++; return; }
+   { MqlDateTime tt; TimeToStruct(R[NB - 1].time, tt); if(((InpHoursMask >> tt.hour) & 1) == 0) { dgHour++; return; } }
+   if(DayBlocked(InpMagic, InpDayGain, InpDayLoss)) { dgDay++; return; }
+   int sg = Signal(InpFam, InpN, InpLvl, InpF, InpS, InpG, InpA, InpB, InpK, InpThr, InpAdx); if(sg == 0) { dgNoSig++; return; }
+   if(InpFam2 >= 0 && Signal(InpFam2, InpN2, InpLvl2, InpF2, InpS2, InpG2, InpA2, InpB2, InpK2, InpThr2, InpAdx2) != sg) { dgNoSig++; return; }
+   if(!FilterOk(InpFilter1, sg) || !FilterOk(InpFilter2, sg)) { dgFilt++; return; }
    double atr = gAtr_Last();
    if(TimeCurrent() < gPause) return;
    double risk = 0; for(int j = 0; j < InpLevels; j++) risk += Units(j) * (InpV2 ? InpBasketSl * InpBasketTp * atr : InpPyramid ? Off(j, atr) + InpBasketSl * atr : Off(InpLevels - 1, atr) - Off(j, atr) + InpBasketSl * atr);
    double tv = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_VALUE_LOSS), ts = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
-   if(tv > 0 && ts > 0 && risk / ts * tv * InpLot > AccountInfoDouble(ACCOUNT_BALANCE) * InpMaxRiskPct / 100.0) { Print("Risco da cesta acima do limite por operacao: nao opera"); return; }
+   if(InpMaxRiskPct > 0 && tv > 0 && ts > 0 && risk / ts * tv * InpLot > AccountInfoDouble(ACCOUNT_BALANCE) * InpMaxRiskPct / 100.0) { dgRisk++; if(dgRisk == 1) Print("FAB-DIAG: risco da cesta acima de InpMaxRiskPct; aumente InpMaxRiskPct (0 desliga) ou reduza o lote"); return; }
    double tpd0 = InpBasketTp * atr, sld0 = InpBasketSl * tpd0;
+   dgOrders++;
    bool ok = InpV2 ? (sg > 0 ? trade.Buy(Vol(0), _Symbol, ask, NormalizeDouble(ask - sld0, _Digits), NormalizeDouble(ask + tpd0, _Digits), "FABG") : trade.Sell(Vol(0), _Symbol, bid, NormalizeDouble(bid + sld0, _Digits), NormalizeDouble(bid - tpd0, _Digits), "FABG"))
                    : (sg > 0 ? trade.Buy(Vol(0), _Symbol, ask, 0, 0, "FABG") : trade.Sell(Vol(0), _Symbol, bid, 0, 0, "FABG"));
    if(ok) { gDir = sg; gE0 = sg > 0 ? ask : bid; gbAtr = atr; gStart = TimeCurrent(); gNext = 1; gTrail = false; gRun = InpPyramid ? (sg > 0 ? bid : ask) : 0; Save(); }
