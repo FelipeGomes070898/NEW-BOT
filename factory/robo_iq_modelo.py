@@ -1,5 +1,5 @@
 """ROBO DE VELAS M1 - EURUSD (opcoes binarias, expiracao = proxima vela de 1 min)  - gerado pela Fabrica
-C = vela de alta, V = vela de baixa. Regra: "V,C,V,C => C" = se as ultimas velas foram V,C,V,C (da mais antiga p/ a mais nova), a proxima deve ser C.
+Regra no formato "ALTA,BAIXA,ALTA,ALTA = COMPRA": se as ultimas velas foram essas (da mais antiga p/ a mais nova), a proxima deve ser de ALTA (COMPRA).
 O QUE ELE FAZ: le as velas de 1 min, avisa no fechamento de cada vela se ha sinal (COMPRA/VENDA) e confere sozinho se acertou (placar em robo_iq_log.csv).
 O QUE ELE NAO FAZ: nao manda ordem e nao usa sua senha da IQ Option. Voce entra manualmente (conta DEMO primeiro).
 FONTES DE VELAS:  python robo_iq_eurusd.py mt5          -> MetaTrader 5 aberto no PC (pip install MetaTrader5; so Windows)
@@ -13,7 +13,7 @@ MAPA = {tuple(r["seq"].split(",")): r for r in REGRAS}
 KS = sorted({len(k) for k in MAPA})
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_log.csv")
 
-def cor(o, c): return "C" if c > o else ("V" if c < o else "D")
+def cor(o, c): return "ALTA" if c > o else ("BAIXA" if c < o else "D")
 
 def sinal(cores):
     """cores: lista de 'C'/'V'/'D' da mais antiga p/ a mais nova. Retorna a regra de maior k que casa (ou None)"""
@@ -27,7 +27,7 @@ class Placar:
     def __init__(s): s.n = s.w = 0; s.pend = None
     def fecha(s, c):
         if s.pend:
-            s.n += 1; ok = (s.pend["preve"] == c); s.w += ok
+            s.n += 1; ok = (s.pend["preve"] == ("COMPRA" if c == "ALTA" else "VENDA")); s.w += ok
             lucro = (PAYOUT if ok else -1.0)
             with open(LOG, "a", newline="") as f: csv.writer(f).writerow([dt.datetime.now().isoformat(timespec="seconds"), s.pend["seq"], s.pend["preve"], c, "ACERTOU" if ok else "ERROU", lucro])
             print(f"   resultado: previu {s.pend['preve']} -> veio {c}: {'ACERTOU' if ok else 'ERROU'} | placar {s.w}/{s.n} = {s.w/s.n*100:.1f}% (equilibrio {EQUILIBRIO*100:.1f}%)")
@@ -38,8 +38,8 @@ def processa(cores, pl, hora=""):
     r = sinal(cores)
     if r:
         pl.pend = r
-        acao = "COMPRA (CALL, vela de ALTA)" if r["preve"] == "C" else "VENDA (PUT, vela de BAIXA)"
-        print(f"{hora} SINAL: {acao}  [padrao {r['seq']} => {r['preve']} | treino {r['tr']*100:.1f}% validacao {r['va']*100:.1f}%] expira em 1 min")
+        acao = "COMPRA (CALL, vela de ALTA)" if r["preve"] == "COMPRA" else "VENDA (PUT, vela de BAIXA)"
+        print(f"{hora} SINAL: {acao}  [{r['seq'].replace(',', ', ')} = {r['preve']} | treino {r['tr']*100:.1f}% validacao {r['va']*100:.1f}%] expira em 1 min")
 
 def de_csv(caminho):
     import pandas as pd

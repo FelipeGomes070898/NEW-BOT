@@ -137,8 +137,8 @@ def pipeline(d, payout=0.85, log=print, embaralhar=False, semente=0):
 
 
 def pad_str(cod, k):
-    """codigo -> texto C/V do mais antigo ao mais novo (C = vela de alta, V = vela de baixa)"""
-    return ",".join("C" if (cod >> i) & 1 else "V" for i in range(k - 1, -1, -1))
+    """codigo -> texto C/V do mais antigo ao mais novo (ALTA / BAIXA => COMPRA / VENDA)"""
+    return ",".join("ALTA" if (cod >> i) & 1 else "BAIXA" for i in range(k - 1, -1, -1))
 
 def tabela_cores(d, payout=0.85, log=print, kmax=6, top=15):
     """ranking simples no formato do usuario: C,V,C,V => C  (so sequencias de cores), com treino/validacao/holdout separados"""
@@ -153,11 +153,11 @@ def tabela_cores(d, payout=0.85, log=print, kmax=6, top=15):
             n1, g = st(0, a, cod, 1); dire = 1 if g >= 0.5 else 0
             if n1 < 300: continue
             tr = max(g, 1 - g); n2, t2 = st(a, b, cod, dire); n3, t3 = st(b, n, cod, dire)
-            lin.append(dict(k=k, cod=cod, seq=pad_str(cod, k), preve="C" if dire else "V", n_tr=n1, tr=tr, n_va=n2, va=t2, n_ho=n3, ho=t3))
+            lin.append(dict(k=k, cod=cod, seq=pad_str(cod, k), preve="COMPRA" if dire else "VENDA", n_tr=n1, tr=tr, n_va=n2, va=t2, n_ho=n3, ho=t3))
     lin.sort(key=lambda r: -r["tr"])
     log(f"\nMELHORES SEQUENCIAS (ordenadas pelo TREINO; equilibrio {p0*100:.2f}%)  formato: velas anteriores => proxima")
     for r in lin[:top]:
-        log(f"  {r['seq']:<14} => {r['preve']} | treino {r['tr']*100:.1f}% ({r['n_tr']}) | validacao {r['va']*100:.1f}% ({r['n_va']}) | holdout {r['ho']*100:.1f}% ({r['n_ho']})")
+        log(f"  {r['seq']:<34} = {r['preve']} | treino {r['tr']*100:.1f}% ({r['n_tr']}) | validacao {r['va']*100:.1f}% ({r['n_va']}) | holdout {r['ho']*100:.1f}% ({r['n_ho']})")
     return lin
 
 MODELO_ROBO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_modelo.py")).read() if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_modelo.py")) else ""
@@ -216,9 +216,10 @@ def rodar_colab(PAYOUT=0.85, ANOS=2, SIMBOLO="EURUSD"):
     csv = achar_csv(SIMBOLO, ANOS)
     saida = os.path.join(root, "factory", "aprovados", "velas_iq")
     r = rodar(csv, PAYOUT, saida)
+    print("\n\n############ ANALISE MULTI-ANGULO (varios analistas votando) ############"); import velas_multi; velas_multi.rodar(csv, PAYOUT, saida)
     drv = "/content/drive/MyDrive/Fabrica_de_Robos/velas_iq"
     if os.path.isdir("/content/drive/MyDrive"):
-        import shutil; os.makedirs(drv, exist_ok=True); [shutil.copy(os.path.join(saida, f), drv) for f in ("padroes_velas.json", "robo_iq_eurusd.py") if os.path.exists(os.path.join(saida, f))]
+        import shutil; os.makedirs(drv, exist_ok=True); [shutil.copy(os.path.join(saida, f), drv) for f in tuple(os.listdir(saida)) if os.path.exists(os.path.join(saida, f))]
     return r
 
 if __name__ == "__main__":
