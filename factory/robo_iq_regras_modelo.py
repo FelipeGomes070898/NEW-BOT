@@ -34,7 +34,12 @@ import gale_plano as GP
 GALES = 2          # 0 = sem gale | 1 | 2  (perdeu: repete a MESMA direção na vela seguinte com valor maior)
 MODO_GALE = "dobra"      # "dobra": 1, 2, 4  |  "recuperar": cada gale repõe todas as perdas e ainda lucra 1
 BASE = 1.0         # valor da 1ª entrada (o aviso mostra tudo em múltiplos dele)
-def novo_placar(): return GP.Placar(PAYOUT, GALES, MODO_GALE, BASE, LOG)
+CICLOS_SESSAO = 0   # 0 = sem sessão | N: encerra a sessão depois de N ciclos
+STOP_WIN = 0        # 0 = desligado | N: encerra a sessão com N ciclos ganhos
+STOP_LOSS = 0       # 0 = desligado | N: encerra a sessão com N ciclos perdidos (perdeu o gale 2)
+PAUSA_VELAS = 0     # velas de descanso entre uma sessão e outra
+BANCA = 0.0         # 0 = ignora | valor da sua banca: o robô para se não cobrir um ciclo completo
+def novo_placar(): return GP.Placar(PAYOUT, GALES, MODO_GALE, BASE, LOG, CICLOS_SESSAO, STOP_WIN, STOP_LOSS, PAUSA_VELAS, BANCA)
 
 def avisa(d, pl, hora=""):
     pl.fecha(d["open"].iloc[-1], d["close"].iloc[-1])

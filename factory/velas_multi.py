@@ -75,7 +75,7 @@ def meses(d, iho, s, y, payout):
     sel = s != 0; ac = ((s == 1) & (y == 1)) | ((s == -1) & (y == 0)); m = d["datetime"].to_numpy()[iho][sel].astype("datetime64[M]")
     df = pd.DataFrame({"m": m, "r": np.where(ac[sel], payout, -1.0)}).groupby("m").r.sum(); return float((df > 0).mean()) if len(df) else 0.0, len(df)
 
-def rodar(csv, payout=0.85, saida=None, log=print):
+def rodar(csv, payout=0.85, saida=None, log=print, gale_cfg=None):
     import joblib
     d = VF.carregar_csv(csv); p0 = 1 / (1 + payout)
     log(f"=== MINERADOR MULTI-ÂNGULO | {len(d)} velas ({str(d['datetime'].iloc[0])[:10]} a {str(d['datetime'].iloc[-1])[:10]}) | payout {payout*100:.0f}% | equilíbrio {p0*100:.2f}% ===")
@@ -97,7 +97,7 @@ def rodar(csv, payout=0.85, saida=None, log=print):
     if R.get("ho") and R["ho"]["n"] > 0:
         import gale_plano as GP
         s_ho = R["s_ho"]; sel = np.where(s_ho != 0)[0]; ix = R["iho"][sel]; drc = s_ho[sel].astype(int); op, cl = d["open"].to_numpy(float), d["close"].to_numpy(float)
-        galeM = {"sem gale": GP.simular(op, cl, ix, drc, payout, 0), "1 gale (dobra)": GP.simular(op, cl, ix, drc, payout, 1, "dobra"), "2 gales (dobra 1-2-4)": GP.simular(op, cl, ix, drc, payout, 2, "dobra"), "2 gales (recupera tudo)": GP.simular(op, cl, ix, drc, payout, 2, "recuperar")}
+        galeM = GP.cenarios(op, cl, ix, drc, payout, gale_cfg)
         for k, v in galeM.items():
             if v.get("ciclos"): log(f"  GALE {k}: {v['ciclos']} ciclos, ganhos {v['taxa_ciclo']*100:.1f}%, lucro {v['lucro']:+.1f} (x valor base), maior queda {v['drawdown']:.1f}, pior sequência de ciclos perdidos {v['pior_sequencia_perdidos']}, maior entrada {v['maior_entrada']:.1f}x")
     res = dict(gale=galeM, veredito=veredito, passou=ok, equilibrio=p0, velas=len(d), de=str(d["datetime"].iloc[0])[:10], ate=str(d["datetime"].iloc[-1])[:10],
@@ -109,7 +109,7 @@ def rodar(csv, payout=0.85, saida=None, log=print):
         # o robô só opera se passou no holdout; se não passou, vai com 'modo_aprender=True' (só mostra sinais e confere, sem prometer nada)
         joblib.dump(dict(ms=R["ms"], G=R["G"], grupos=R["grupos"], tc=R["tc"], k=R["k"], payout=payout, passou=ok), os.path.join(saida, "modelo_iq.joblib"), compress=3)
         shutil.copy(os.path.join(here, "velas_feat.py"), saida); shutil.copy(os.path.join(here, "gale_plano.py"), saida)
-        txt = open(os.path.join(here, "robo_iq_multi_modelo.py"), encoding="utf-8").read().replace("__PAYOUT__", str(payout))
+        import gale_plano as GP; txt = open(os.path.join(here, "robo_iq_multi_modelo.py"), encoding="utf-8").read().replace("__PAYOUT__", str(payout)); txt = GP.aplicar_config(txt, gale_cfg)
         open(os.path.join(saida, "robo_iq_multi.py"), "w", encoding="utf-8").write(txt); res["robo"] = os.path.join(saida, "robo_iq_multi.py")
         log(f"\nROBÔ PYTHON (multi-ângulo) gerado em: {saida}  (robo_iq_multi.py + modelo_iq.joblib + velas_feat.py: copie os 3 para a mesma pasta no PC)")
         json.dump(res, open(os.path.join(saida, "resultado_multi.json"), "w"), indent=1, default=str)

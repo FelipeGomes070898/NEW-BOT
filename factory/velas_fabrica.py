@@ -72,7 +72,7 @@ def _regra_txt(conds, ids, dr):
         else: t.append(f"{f} entre {lo:.4g} e {hi:.4g}")
     return " E ".join(t) + (" ⇒ COMPRA" if dr == 1 else " ⇒ VENDA")
 
-def rodar(csv, payout=0.85, minutos=10, cores=None, saida=None, log=print, prog=None, controle=True):
+def rodar(csv, payout=0.85, minutos=10, cores=None, saida=None, log=print, prog=None, controle=True, gale_cfg=None):
     """prog: função chamada com dict de progresso (para o painel)"""
     t0 = time.time(); d = VF.carregar_csv(csv); cores = max(1, int(cores or os.cpu_count() or 1)); p0 = 1 / (1 + payout)
     log(f"=== FÁBRICA DE REGRAS DE VELAS | {len(d)} velas | equilíbrio {p0*100:.2f}% | {minutos} min | {cores} núcleo(s) ===")
@@ -136,7 +136,7 @@ def rodar(csv, payout=0.85, minutos=10, cores=None, saida=None, log=print, prog=
         if ho and agg:
             import gale_plano as GP
             sel = np.where(np.abs(voto) >= agg["kmin"])[0] + b; drc = np.sign(voto[sel - b]).astype(int); op, cl = d["open"].to_numpy(float), d["close"].to_numpy(float)
-            galeR = {"sem gale": GP.simular(op, cl, sel, drc, payout, 0), "1 gale (dobra)": GP.simular(op, cl, sel, drc, payout, 1, "dobra"), "2 gales (dobra 1-2-4)": GP.simular(op, cl, sel, drc, payout, 2, "dobra"), "2 gales (recupera tudo)": GP.simular(op, cl, sel, drc, payout, 2, "recuperar")}
+            galeR = GP.cenarios(op, cl, sel, drc, payout, gale_cfg)
         if galeR:
             for k, v in galeR.items():
                 if v.get("ciclos"): log(f"[{nome}] GALE {k}: {v['ciclos']} ciclos, ganhos {v['taxa_ciclo']*100:.1f}%, lucro {v['lucro']:+.1f} (x valor base), maior queda {v['drawdown']:.1f}, pior sequência de ciclos perdidos {v['pior_sequencia_perdidos']}, maior entrada {v['maior_entrada']:.1f}x")
@@ -157,7 +157,7 @@ def rodar(csv, payout=0.85, minutos=10, cores=None, saida=None, log=print, prog=
         regras = [dict(conds=[dict(f=R["W"]["conds"][i][0], lo=(None if R["W"]["conds"][i][1] == -np.inf else R["W"]["conds"][i][1]), hi=(None if R["W"]["conds"][i][2] == np.inf else R["W"]["conds"][i][2])) for i in c["ids"]], dir=c["dr"], tr=round(c["tr"], 4), va=round(c["va"], 4), ho=round(c["ho"], 4), txt=_regra_txt(R["W"]["conds"], c["ids"], c["dr"])) for c in R["regras"]]
         json.dump(dict(regras=regras, passou=passou, payout=payout), open(os.path.join(saida, "regras_iq.json"), "w"), indent=1, ensure_ascii=False)
         import shutil; here = os.path.dirname(os.path.abspath(__file__)); shutil.copy(os.path.join(here, "velas_feat.py"), saida); shutil.copy(os.path.join(here, "gale_plano.py"), saida)
-        open(os.path.join(saida, "robo_iq_regras.py"), "w", encoding="utf-8").write(open(os.path.join(here, "robo_iq_regras_modelo.py"), encoding="utf-8").read().replace("__PAYOUT__", str(payout)))
+        import gale_plano as GP2; open(os.path.join(saida, "robo_iq_regras.py"), "w", encoding="utf-8").write(GP2.aplicar_config(open(os.path.join(here, "robo_iq_regras_modelo.py"), encoding="utf-8").read().replace("__PAYOUT__", str(payout)), gale_cfg))
         res["robo"] = os.path.join(saida, "robo_iq_regras.py"); json.dump(res, open(os.path.join(saida, "resultado_fabrica.json"), "w"), indent=1, default=str)
         log(f"\nROBÔ PYTHON (regras) gerado: {saida}/robo_iq_regras.py + regras_iq.json + velas_feat.py ({len(regras)} regras)")
     return res

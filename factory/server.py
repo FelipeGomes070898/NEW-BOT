@@ -30,7 +30,8 @@ IQ = {"rodando": False, "log": [], "res": None, "multi": None, "fab": None, "for
 def iq_start(body):
     if IQ["rodando"]: return {"erro": "já está rodando"}
     pay = min(0.99, max(0.5, float(body.get("payout", 85)) / 100 if float(body.get("payout", 85)) > 1 else float(body.get("payout", 0.85)))); anos = int(min(5, max(1, float(body.get("anos", 2)))))
-    IQ.update(rodando=True, log=[], res=None, multi=None, fab=None, form=None, prog=None, err="")
+    import gale_plano as _GP; gcfg = _GP.limpa_cfg(dict(gales=body.get("gales", 2), modo=body.get("modo", "dobra"), base=body.get("base", 1), ciclos_sessao=body.get("ciclos_sessao", 0), stop_win=body.get("stop_win", 0), stop_loss=body.get("stop_loss", 0), pausa=body.get("pausa", 0), banca=body.get("banca", 0)))
+    IQ.update(rodando=True, gale_cfg=gcfg, log=[], res=None, multi=None, fab=None, form=None, prog=None, err="")
     def lg(m): IQ["log"].append(str(m)); IQ["log"] = IQ["log"][-400:]
     def go():
         try:
@@ -38,11 +39,11 @@ def iq_start(body):
             lg("procurando o histórico EURUSD M1…"); csv = velas_iq.achar_csv("EURUSD", anos, lg); lg("histórico: " + csv)
             saida = os.path.join(HERE, "aprovados", "velas_iq")
             lg("\n############ FORMACOES DE VELAS (doji, martelo, estrela cadente, engolfo, gap, tamanhos) e FAMILIAS POPULARES (MHI e parentes) ############"); import velas_formacoes; IQ["form"] = velas_formacoes.relatorio(csv, pay, lg)
-            IQ["res"] = velas_iq.rodar(csv, pay, saida, lg)
-            lg("\n\n############ ANALISE MULTI-ANGULO (varios analistas votando) ############"); import velas_multi; IQ["multi"] = velas_multi.rodar(csv, pay, saida, lg)
+            IQ["res"] = velas_iq.rodar(csv, pay, saida, lg, gale_cfg=gcfg)
+            lg("\n\n############ ANALISE MULTI-ANGULO (varios analistas votando) ############"); import velas_multi; IQ["multi"] = velas_multi.rodar(csv, pay, saida, lg, gale_cfg=gcfg)
             minutos = min(240, max(1, float(body.get("minutos", 10)))); nuc = max(1, min(int(float(body.get("cores", NCPU - 1 if NCPU > 2 else NCPU))), NCPU))
             lg(f"\n\n############ FABRICA DE REGRAS: milhoes de testes por {minutos:.0f} min em {nuc} nucleo(s) ############"); import velas_fabrica
-            IQ["fab"] = velas_fabrica.rodar(csv, pay, minutos, nuc, saida, lg, prog=lambda p: IQ.__setitem__("prog", p))
+            IQ["fab"] = velas_fabrica.rodar(csv, pay, minutos, nuc, saida, lg, prog=lambda p: IQ.__setitem__("prog", p), gale_cfg=gcfg)
             try:
                 drv = "/content/drive/MyDrive/Fabrica_de_Robos/velas_iq"
                 if os.path.isdir("/content/drive/MyDrive"):

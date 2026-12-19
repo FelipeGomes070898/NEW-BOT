@@ -162,7 +162,7 @@ def tabela_cores(d, payout=0.85, log=print, kmax=6, top=15):
 
 MODELO_ROBO = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_modelo.py")).read() if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robo_iq_modelo.py")) else ""
 
-def exportar_robo(lin, d, payout, saida, log=print, min_val=None):
+def exportar_robo(lin, d, payout, saida, log=print, min_val=None, gale_cfg=None):
     """gera robo_iq_eurusd.py (Python para rodar no PC) com os padroes C/V que passaram em treino E validacao"""
     p0 = 1 / (1 + payout); min_val = min_val or p0
     regras = [r for r in lin if r["tr"] > p0 + 0.01 and r["va"] > p0 and r["n_va"] >= 100]
@@ -170,13 +170,13 @@ def exportar_robo(lin, d, payout, saida, log=print, min_val=None):
     ho = [r for r in regras]
     os.makedirs(saida, exist_ok=True)
     txt = MODELO_ROBO.replace("__REGRAS__", json.dumps([dict(seq=r["seq"], preve=r["preve"], tr=round(r["tr"], 4), va=round(r["va"], 4), ho=round(r["ho"], 4)) for r in regras], indent=1)).replace("__PAYOUT__", str(payout))
-    import shutil; shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gale_plano.py"), saida)
+    import shutil, gale_plano; txt = gale_plano.aplicar_config(txt, gale_cfg); shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gale_plano.py"), saida)
     caminho = os.path.join(saida, "robo_iq_eurusd.py"); open(caminho, "w", encoding="utf-8").write(txt)
     log(f"\nROBO PYTHON gerado com {len(regras)} padroes (treino e validacao acima de {p0*100:.1f}%): {caminho}")
     if not regras: log("  nenhum padrao passou nos dois periodos: o robo sai vazio (nao opera) - isso e o resultado honesto.")
     return caminho
 
-def rodar(csv, payout=0.85, saida=None, log=print):
+def rodar(csv, payout=0.85, saida=None, log=print, gale_cfg=None):
     d = carregar(csv)
     log(f"=== PADROES DE VELAS (proxima vela de 1 min) | payout {payout*100:.0f}% | equilibrio {100/(1+payout):.2f}% ===")
     log("DADOS REAIS:"); real = pipeline(d, payout, log)
@@ -186,7 +186,7 @@ def rodar(csv, payout=0.85, saida=None, log=print):
     for i, c in enumerate(ctl):
         if c["holdout"] and c["holdout"].get("n"): log(f"  controle {i+1} no HOLDOUT: {c['holdout']['taxa']*100:.2f}% em {c['holdout']['n']} operacoes")
     lin = tabela_cores(d, payout, log)
-    robo = exportar_robo(lin, d, payout, saida, log) if saida else None
+    robo = exportar_robo(lin, d, payout, saida, log, gale_cfg=gale_cfg) if saida else None
     ok = bool(real["holdout"] and real["holdout"].get("passou"))
     veredito = "ha sinal acima do equilibrio no HOLDOUT (confirme em outro periodo antes de acreditar)" if ok else "NAO ha vantagem comprovada"
     log(f"\nVEREDITO: {veredito}.")
