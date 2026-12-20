@@ -72,7 +72,7 @@ def ag_start(body):
                 import velas_iq; csv = velas_iq.achar_csv("EURUSD", 3, lambda m: AG.__setitem__("msg", str(m)[-160:]))
             AG["msg"] = "preparando indicadores…"; f = agenda.FabricaAgenda(sim, csv, cfg, threads=thr); S = agenda.SIMB[sim]
             u = agenda.modelo_usuario(sim, d1=num("d1", S["d1p"][0], 1, 10000), ds=num("ds", S["d1p"][0], 1, 10000), N=int(num("n", 6, 1, 10)), lot0=num("lot0", 0.01, 0.01, 5), tp=num("tp", 3, 0.1, 100000), mode=int(num("modo", 0, 0, 3)), sl=num("sl", 0, 0, 100000), mb=int(num("mb", 720, 10, 100000)))
-            agenda.fixN(u["lad"]); u["lad"]["linc"] = num("linc", 1.0, 0, 5); AG["msg"] = "testando o SEU modelo…"; f.avaliar_usuario(u); AG["f"] = f; AG["msg"] = ""; f.start(minutos)
+            agenda.fixN(u["lad"]); u["lad"]["linc"] = num("linc", 1.0, 0, 5); AG["msg"] = "testando o SEU modelo…"; f.avaliar_usuario(u); AG["msg"] = "testando os presets do seu pacote…"; f.avaliar_pacote(); AG["f"] = f; AG["msg"] = ""; f.start(minutos)
         except Exception as e: AG["msg"] = "ERRO: " + repr(e)
         finally: AG["carregando"] = False
     threading.Thread(target=go, daemon=True).start(); return {"ok": True}

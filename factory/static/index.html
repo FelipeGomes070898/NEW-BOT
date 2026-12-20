@@ -323,6 +323,7 @@ async function agPoll(){clearTimeout(agT);if(document.getElementById('ag').style
  const f=j.funil||[],th='<tr><th>#</th><th style="text-align:left">robô</th><th>etapa</th><th>ciclos</th><th>US$/dia</th><th>pior recuo US$</th><th>US$/dia holdout</th><th>escala</th><th>US$/dia escalado</th><th></th></tr>';
  let h=`<div class="box"><b>Funil</b>: ${['treino','estresse','validação','teste','holdout','passou tudo','META'].map((n,i)=>`${n}: <b>${f[i+1]!==undefined?(f.slice(i+1).reduce((a,c)=>a+c,0)):0}</b>`).join(' → ')} · reprovados no treino: <b>${f[0]||0}</b></div>`;
  if(j.usuario){const u=j.usuario;h+=`<div class="box"><b>SEU modelo</b> — ${u.desc}<br>resultado: <b>${ETAPA[u.etapa]}</b>${u.det.TREINO?` · treino: ${u.det.TREINO.n} ciclos, líquido US$${u.det.TREINO.liq}, acerto ${(u.det.TREINO.win*100).toFixed(0)}%, pior recuo US$${u.det.TREINO.dd}, pior ciclo US$${u.det.TREINO.pior}`:''}</div>`}
+ if((j.pacote||[]).length)h+=`<div class="box"><b>📦 Presets do SEU pacote (GridAgendado v2) reproduzidos no simulador</b><table>${th}${j.pacote.map(r=>agRow(r,1)).join('')}</table></div>`;
  h+=`<div class="box"><b>🏆 Melhores (passaram teste e holdout)</b><table>${th}${(j.hall||[]).map(r=>agRow(r,1)).join('')||'<tr><td colspan=10>(nenhum ainda)</td></tr>'}</table></div>`;
  h+=`<div class="box"><b>Em evolução (quase lá)</b><table>${th}${(j.elite||[]).map(r=>agRow(r,1)).join('')}</table></div>`;b.innerHTML=h;agT=setTimeout(agPoll,3000)}
 </script></body></html>
