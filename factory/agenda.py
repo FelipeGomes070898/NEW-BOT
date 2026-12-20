@@ -330,6 +330,7 @@ def rand_lad(rng, sim):
     else: d1 = rng.choice([0.3, 0.5, 0.75, 1.0, 1.5]); ds = rng.choice([0.3, 0.5, 0.75, 1.0])
     g = dict(mode=mode, N=N, d1=d1, ds=ds, gr=rng.choice([1.0, 1.0, 1.1, 1.25]), lot0=rng.choice([0.01, 0.01, 0.02]), linc=rng.choice([0.0, 0.0, 0.5, 1.0, 1.0]), lmul=rng.choice([1.0, 1.0, 1.0, 1.2]), lotmax=rng.choice([0.1, 0.2, 0.5]),
              tp=rng.choice([1, 2, 3, 3, 5, 8, 12]), sl=rng.choice([0, 20, 40, 80, 150, 300]), mb=rng.choice([60, 120, 240, 480, 720, 1440]), rebar=rng.choice([30, 60, 120, 240, 99999]), cool=rng.choice([0, 1, 5, 15, 30, 60]), un=un, side=rng.choice([0, 0, 0, 1, 2]), fw=rng.choice([120, 240, 480, 1440]), rgf=rng.choice([0, 0, 0, 1, 2, 3]), pexp=rng.choice([0, 0, 0, 30, 60, 120]), hfim=rng.choice([18, 20, 22]), fimp=rng.choice([0, 0, 1]))
+    if rng.random() < 0.6: g["tp"] = rng.choice([2, 3, 4, 5, 6, 8]); g["sl"] = round(g["tp"] * rng.choice([1.2, 1.5, 2, 2.5, 3]), 1)      # exige 55-70% de acerto para empatar
     if g["mode"] == 4: g["fw"] = rng.choice([720, 1440, 1440, 2880])
     return fixN(g)
 
@@ -396,6 +397,13 @@ def escala(D, spec, st_dev, bank, dd_pct):
     while m > 1 and marg * m > bank * 0.5: m -= 1
     return m
 
+def perfil(D, r, m=1):
+    """regras do usuario: % de ciclos ganhos, % de meses e de dias positivos (lote escalado m)"""
+    if len(r) == 0: return dict(win=0.0, meses_pos=0.0, dias_pos=0.0, meses=0)
+    fim = np.minimum(r[:, 1].astype(np.int64), D.n - 1); mes = pd.DatetimeIndex(D.t[fim]).to_period("M").astype(str).values; dia = D.dia[fim]; pnl = r[:, 2] * m
+    sm = pd.Series(pnl).groupby(mes).sum(); sd = pd.Series(pnl).groupby(dia).sum()
+    return dict(win=round(float((pnl > 0).mean()), 3), meses_pos=round(float((sm > 0).mean()), 3), dias_pos=round(float((sd > 0).mean()), 3), meses=int(len(sm)))
+
 def avaliar(D, spec, cfg):
     """retorna (etapa_alcancada, nota, detalhes). etapas: 0 morreu no treino, 1 treino, 2 estresse, 3 validacao, 4 teste, 5 holdout, 6 META"""
     bank = cfg["bank"]; det = {}; t0 = time.time()
@@ -407,10 +415,11 @@ def avaliar(D, spec, cfg):
         x = stats(D, simular(D, spec, k), k); det[k] = x
         if x["n"] < 8 or x["liq"] <= 0 or x["pf"] < mn or x["dd"] > bank * cfg["dd_pct"] * 2 / 100: return {"VALID": 2, "TESTE": 3, "HOLDOUT": 4}[k], st["dia"] + x["dia"], det
     allr = stats(D, simular(D, spec, (0, D.n)), (0, D.n)); m = escala(D, spec, allr, bank, cfg["dd_pct"])
-    det["TUDO"] = allr; det["escala"] = m
+    pf = perfil(D, simular(D, spec, (0, D.n)), m); det["TUDO"] = allr; det["escala"] = m; det["perfil"] = pf
     if m < 1: return 4, st["dia"] - allr["dd"] / 1000.0, det      # o pior recuo (flutuante) passa do limite da banca: nao serve nem com o lote minimo
     det["dia_escalado"] = round(allr["dia"] * m, 2); det["dd_escalado"] = round(allr["dd"] * m, 1); det["dia_holdout_esc"] = round(det["HOLDOUT"]["dia"] * m, 2)
-    return (6 if det["dia_escalado"] >= cfg["meta"] and det["dia_holdout_esc"] > 0 else 5), det["dia_escalado"], det
+    ok = det["dia_escalado"] >= cfg["meta"] and det["dia_holdout_esc"] > 0 and pf["win"] >= cfg.get("win_min", 0.70) and pf["meses_pos"] >= cfg.get("mes_min", 0.70)
+    return (6 if ok else 5), det["dia_escalado"] * (0.5 + pf["meses_pos"]), det
 
 # ------------------------------------------------------------------ fabrica
 class FabricaAgenda:
