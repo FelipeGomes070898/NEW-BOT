@@ -57,6 +57,26 @@ def iq_start(body):
     threading.Thread(target=go, daemon=True).start()
     return {"ok": True}
 
+AG = {"f": None, "msg": "", "carregando": False}      # robos de posicoes agendadas (escada de pendentes): um por vez
+
+def ag_start(body):
+    if AG["carregando"] or (AG["f"] and AG["f"].rodando): return {"erro": "já está rodando (pare antes de trocar o símbolo)"}
+    sim = body.get("sim", "XAUUSD"); sim = sim if sim in ("XAUUSD", "EURUSD") else "XAUUSD"; num = lambda k, d, lo, hi: min(hi, max(lo, float(body.get(k, d) or d)))
+    cfg = dict(bank=num("bank", 1000, 50, 1e7), meta=num("meta", 30, 0.1, 1e5), dd_pct=num("dd_pct", 25, 5, 90)); thr = int(num("cores", max(1, NCPU - 1), 1, NCPU)); minutos = num("minutos", 0, 0, 100000)
+    AG.update(carregando=True, msg="carregando o histórico…")
+    def go():
+        try:
+            import agenda
+            if sim == "XAUUSD": csv = os.path.join(os.path.dirname(HERE), "XAUUSD_M1.csv"); csv = csv if os.path.exists(csv) else engine.CSV
+            else:
+                import velas_iq; csv = velas_iq.achar_csv("EURUSD", 3, lambda m: AG.__setitem__("msg", str(m)[-160:]))
+            AG["msg"] = "preparando indicadores…"; f = agenda.FabricaAgenda(sim, csv, cfg, threads=thr); S = agenda.SIMB[sim]
+            u = agenda.modelo_usuario(sim, d1=num("d1", S["d1p"][0], 1, 10000), ds=num("ds", S["d1p"][0], 1, 10000), N=int(num("n", 6, 1, 10)), lot0=num("lot0", 0.01, 0.01, 5), tp=num("tp", 3, 0.1, 100000), mode=int(num("modo", 0, 0, 3)), sl=num("sl", 0, 0, 100000), mb=int(num("mb", 720, 10, 100000)))
+            agenda.fixN(u["lad"]); u["lad"]["linc"] = num("linc", 1.0, 0, 5); AG["msg"] = "testando o SEU modelo…"; f.avaliar_usuario(u); AG["f"] = f; AG["msg"] = ""; f.start(minutos)
+        except Exception as e: AG["msg"] = "ERRO: " + repr(e)
+        finally: AG["carregando"] = False
+    threading.Thread(target=go, daemon=True).start(); return {"ok": True}
+
 MR = {"job": None, "resume": False}      # aprimorar meu robo: um trabalho por vez
 
 def mr_start(body):
@@ -103,6 +123,12 @@ class H(BaseHTTPRequestHandler):
             if ck.get("fab") != TOKEN and self.headers.get("X-Fab", "") != TOKEN and q.get("k", [""])[0] != TOKEN: return self.send(401, '{"erro":"acesso negado: use o link com ?k="}')
         if u.path == "/api/mr/state":
             j = MR["job"]; return self.send(200, json.dumps(j.view() if j else {"status": "iniciando" if MR.get("starting") else ("erro: " + MR["err"] if MR.get("err") else "nenhum")}, default=str))
+        if u.path == "/api/ag/state":
+            f = AG["f"]; return self.send(200, json.dumps(dict(f.snapshot() if f else {}, msg=AG["msg"], carregando=AG["carregando"]), default=lambda o: o.item() if hasattr(o, "item") else str(o)))
+        if u.path == "/api/ag/ea":
+            f = AG["f"]; r = f.achar(int(q.get("id", ["-1"])[0])) if f else None
+            if not r: return self.send(404, '{"erro":"robô não encontrado"}')
+            import agenda; nm, z = agenda.zip_ea(f.D, r, f.cfg); self.send_response(200); self.send_header("Content-Type", "application/zip"); self.send_header("Content-Disposition", f'attachment; filename="{nm}.zip"'); self.send_header("Content-Length", str(len(z))); self.end_headers(); self.wfile.write(z); return
         if u.path == "/api/iq/state": return self.send(200, json.dumps(dict(rodando=IQ["rodando"], log=IQ["log"][-60:], res=IQ["res"], multi=IQ["multi"], fab=IQ["fab"], form=IQ["form"], prog=IQ["prog"], err=IQ["err"]), default=str))
         if u.path == "/api/iq/robo":
             import zipfile, io; pasta = os.path.join(HERE, "aprovados", "velas_iq")
@@ -164,6 +190,10 @@ def _post(self):
     except Exception as e: return self.send(400, json.dumps({"erro": repr(e)}))
     try:
         if u.path == "/api/iq/start": return self.send(200, json.dumps(iq_start(body)))
+        if u.path == "/api/ag/start": return self.send(200, json.dumps(ag_start(body)))
+        if u.path == "/api/ag/stop":
+            if AG["f"]: AG["f"].parar = True
+            return self.send(200, "{}")
         if u.path == "/api/mr/start": return self.send(200, json.dumps(mr_start(body)))
         if u.path == "/api/mr/stop":
             if MR["job"]: MR["job"].stop = True
