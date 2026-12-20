@@ -309,7 +309,8 @@ def descreve(spec):
 def fixN(g):
     if g["mode"] == 2: g["N"] = min(g["N"], 6)
     if g["mode"] == 3: g["N"] = min(g["N"], 3)
-    if g["mode"] >= 4: g["N"] = min(g["N"], 5)
+    if g["mode"] == 4: g["N"] = min(g["N"], 5)      # Fibonacci so tem 10 niveis (5 por lado)
+    if g["mode"] == 5: g["N"] = min(g["N"], 10)
     return g
 
 def compat(s):
@@ -317,7 +318,7 @@ def compat(s):
     g = s["lad"]
     if g["mode"] in (2, 3): s["anc"] = 0      # estes modos nao usam a ancora
     if g["mode"] >= 4:
-        s["fam"] = "sempre"; s["p"] = {}; s["anc"] = 0; f = s["filt"]; f.update(vol=0, sexta=0, spread=0, reg=0); g["un"] = 0; g["gr"] = 1.0; g["lmul"] = 1.0; g["rebar"] = 99999; g["N"] = min(g["N"], 5)
+        s["fam"] = "sempre"; s["p"] = {}; s["anc"] = 0; f = s["filt"]; f.update(vol=0, sexta=0, spread=0, reg=0); g["un"] = 0; g["gr"] = 1.0; g["lmul"] = 1.0; g["rebar"] = 99999; g["N"] = min(g["N"], 10 if g["mode"] == 5 else 5)
         g["hfim"] = g.get("hfim", 20) or 20; g.setdefault("fimp", 0); g.setdefault("pexp", 0)
         if f.get("h0", 0) >= f.get("h1", 24) or (f.get("h0", 0), f.get("h1", 24)) == (0, 24): f["h0"], f["h1"] = 8, g["hfim"]
         f["h1"] = min(f["h1"], g["hfim"])
@@ -415,10 +416,10 @@ def avaliar(D, spec, cfg):
         x = stats(D, simular(D, spec, k), k); det[k] = x
         if x["n"] < 8 or x["liq"] <= 0 or x["pf"] < mn or x["dd"] > bank * cfg["dd_pct"] * 2 / 100: return {"VALID": 2, "TESTE": 3, "HOLDOUT": 4}[k], st["dia"] + x["dia"], det
     allr = stats(D, simular(D, spec, (0, D.n)), (0, D.n)); m = escala(D, spec, allr, bank, cfg["dd_pct"])
-    pf = perfil(D, simular(D, spec, (0, D.n)), m); det["TUDO"] = allr; det["escala"] = m; det["perfil"] = pf
+    pf = perfil(D, simular(D, spec, (0, D.n)), m); k01 = 0.01 / max(spec["lad"]["lot0"], 0.01); det["ciclos_dia"] = round(allr["n"] / max(1, D.dias["TREINO"] + D.dias["VALID"] + D.dias["TESTE"] + D.dias["HOLDOUT"]), 2); det["dia_lote001"] = round(allr["dia"] * k01, 2); det["TUDO"] = allr; det["escala"] = m; det["perfil"] = pf
     if m < 1: return 4, st["dia"] - allr["dd"] / 1000.0, det      # o pior recuo (flutuante) passa do limite da banca: nao serve nem com o lote minimo
     det["dia_escalado"] = round(allr["dia"] * m, 2); det["dd_escalado"] = round(allr["dd"] * m, 1); det["dia_holdout_esc"] = round(det["HOLDOUT"]["dia"] * m, 2)
-    ok = det["dia_escalado"] >= cfg["meta"] and det["dia_holdout_esc"] > 0 and pf["win"] >= cfg.get("win_min", 0.70) and pf["meses_pos"] >= cfg.get("mes_min", 0.70)
+    ok = det["dia_escalado"] >= cfg["meta"] and det["dia_holdout_esc"] > 0 and pf["win"] >= cfg.get("win_min", 0.70) and pf["meses_pos"] >= cfg.get("mes_min", 0.70) and det["dia_lote001"] >= cfg.get("min_dia01", 5.0)
     return (6 if ok else 5), det["dia_escalado"] * (0.5 + pf["meses_pos"]), det
 
 # ------------------------------------------------------------------ fabrica

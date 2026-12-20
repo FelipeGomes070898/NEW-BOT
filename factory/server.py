@@ -62,7 +62,7 @@ AG = {"f": None, "msg": "", "carregando": False}      # robos de posicoes agenda
 def ag_start(body):
     if AG["carregando"] or (AG["f"] and AG["f"].rodando): return {"erro": "já está rodando (pare antes de trocar o símbolo)"}
     sim = body.get("sim", "XAUUSD"); sim = sim if sim in ("XAUUSD", "EURUSD") else "XAUUSD"; num = lambda k, d, lo, hi: min(hi, max(lo, float(body.get(k, d) or d)))
-    cfg = dict(bank=num("bank", 1000, 50, 1e7), meta=num("meta", 30, 0.1, 1e5), dd_pct=num("dd_pct", 25, 5, 90)); thr = int(num("cores", max(1, NCPU - 1), 1, NCPU)); minutos = num("minutos", 0, 0, 100000)
+    cfg = dict(bank=num("bank", 1000, 50, 1e7), meta=num("meta", 30, 0.1, 1e5), dd_pct=num("dd_pct", 25, 5, 90), min_dia01=num("min01", 5, 0, 1e5)); thr = int(num("cores", max(1, NCPU - 1), 1, NCPU)); minutos = num("minutos", 0, 0, 100000)
     AG.update(carregando=True, msg="carregando o histórico…")
     def go():
         try:
