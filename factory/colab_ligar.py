@@ -25,3 +25,9 @@ def ligar():
     return True
 if ligar(): print(f'fábrica ligada com {nuc} núcleo(s). Rode a próxima célula para abrir o painel fora do Colab.')
 if (os.cpu_count() or 1) <= 2: print(f'\n⚠ ATENÇÃO: este Colab tem só {os.cpu_count()} núcleos (máquina T4/grátis), por isso NUCLEOS não passa disso. Para usar 12: menu Ambiente de execução → Alterar tipo de ambiente de execução → escolha a máquina com mais CPU (L4) → Salvar → rode as células de novo.')
+
+# baixa mais dados de mercado e ferramentas em segundo plano (nao trava a fabrica; log em /content/baixar_auto.log)
+try:
+    subprocess.Popen(['python', '-W', 'ignore', FAC + '/baixar_auto.py'], cwd=FAC, stdout=open('/content/baixar_auto.log', 'a'), stderr=subprocess.STDOUT, start_new_session=True)
+    print('baixando em segundo plano: mais pares (EURUSD, GBPUSD, USDJPY, AUDUSD, GBPJPY, EURJPY, NZDUSD, USDCAD, BTCUSD) e ferramentas extras. Acompanhe: /content/baixar_auto.log')
+except Exception as e: print('downloads extras não iniciaram:', repr(e)[:100])
