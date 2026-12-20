@@ -123,9 +123,9 @@ def arrays(D, spec):
 def _f(Q, C0, nsw, K, x, spj): return K * (Q * x + C0 - nsw * spj)
 
 @njit(cache=True, nogil=True)
-def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, lo, hi, P, res):
+def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, HR, lo, hi, P, res):
     mode = int(P[0]); N = int(P[1]); d1 = P[3]; ds = P[4]; gr = P[5]; lot0 = P[6]; linc = P[7]; lmul = P[8]; lotmax = P[9]; tp = P[10]; slu = P[11]
-    mb = int(P[12]); rebar = int(P[13]); cool = int(P[14]); K = P[15]; slip = P[16]; smul = P[17]; side = int(P[18]); comm = P[19]; rgside = int(P[20]); pexp = int(P[21])
+    mb = int(P[12]); rebar = int(P[13]); cool = int(P[14]); K = P[15]; slip = P[16]; smul = P[17]; side = int(P[18]); comm = P[19]; rgside = int(P[20]); pexp = int(P[21]); hfim = int(P[22]); fimp = int(P[23]); ptv = P[24]
     M = 2 * N; lots = np.empty(N); dist = np.empty(N)
     for k in range(N):
         w = lot0 * (1.0 + k * linc) * (lmul ** k); w = np.floor(w * 100.0 + 0.5) / 100.0
@@ -142,7 +142,25 @@ def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, lo, hi, P, res):
         rg = RG[i]
         if rgside == 1 and rg == 0:      # regime de TRANSICAO: nao arma
             i += 1; continue
-        a = anc[i]; u = U[i]; si = sp[i] * smul; e = i + 1; na = 0
+        a = anc[i]; u = U[i]; si = sp[i] * smul; e = i + 1; na = 0; nbz = 0; nsz = 0
+        if mode == 4:      # v2.13: uniao dos niveis Fibo medidos das duas pontas; abaixo do preco = Buy Limit, acima = Sell Limit; lote por PROXIMIDADE
+            Hs = X0[i]; Ls = X1[i]; Rg = Hs - Ls; cand = np.empty(10); nc = 0; bl = np.empty(10); sl2 = np.empty(10)
+            for ii in range(5):
+                for zz in range(2):
+                    v = (Hs - Rg * FIB[ii]) if zz == 0 else (Ls + Rg * FIB[ii]); dup = False
+                    for jj in range(nc):
+                        if abs(cand[jj] - v) < ptv * 0.6: dup = True
+                    if not dup: cand[nc] = v; nc += 1
+            for jj in range(nc):
+                v = cand[jj]
+                if v < c[i] + si: bl[nbz] = v; nbz += 1
+                elif v > c[i]: sl2[nsz] = v; nsz += 1
+            for aa in range(nbz):
+                for bb in range(aa + 1, nbz):
+                    if bl[bb] > bl[aa]: t_ = bl[aa]; bl[aa] = bl[bb]; bl[bb] = t_
+            for aa in range(nsz):
+                for bb in range(aa + 1, nsz):
+                    if sl2[bb] < sl2[aa]: t_ = sl2[aa]; sl2[aa] = sl2[bb]; sl2[bb] = t_
         for k in range(N):
             for q in range(2):
                 m = 2 * k + q; upq = (q == 0)
@@ -152,15 +170,14 @@ def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, lo, hi, P, res):
                     Hs = X0[i]; Ls = X1[i]; Rg = Hs - Ls; upsw = (c[i] - Ls) >= 0.5 * Rg; kk = min(k, 5)
                     if upq: lev = Hs + EXT[kk] * Rg if upsw else Ls + FIB[kk] * Rg
                     else: lev = Hs - FIB[kk] * Rg if upsw else Ls - EXT[kk] * Rg
-                elif mode == 4:      # FIBONACCI POR REGIME (pacote do usuario): alta = compra o recuo; baixa = vende o repique; lateral = espelha
-                    Hs = X0[i]; Ls = X1[i]; Rg = Hs - Ls; ff = FIB[min(k, 5)]; lev = 0.0
-                    if rg == 1:
-                        if upq: has = False
-                        else: lev = Hs - Rg * ff
-                    elif rg == 2:
-                        if upq: lev = Ls + Rg * ff
+                elif mode == 4:
+                    lev = 0.0
+                    if upq:
+                        if k < nsz: lev = sl2[k]
                         else: has = False
-                    else: lev = Ls + Rg * ff if upq else Ls + Rg * (1.0 - ff)
+                    else:
+                        if k < nbz: lev = bl[k]
+                        else: has = False
                 else:      # PIVOT do dia anterior: R1-R3 acima, S1-S3 abaixo
                     PH = X0[i]; PL = X1[i]; PC = X2[i]; PP = (PH + PL + PC) / 3.0; rg = PH - PL; kk = min(k, 2)
                     if upq: lev = (2 * PP - PL) if kk == 0 else ((PP + rg) if kk == 1 else (PH + 2 * (PP - PL)))
@@ -177,7 +194,9 @@ def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, lo, hi, P, res):
         Q = 0.0; C0 = 0.0; nsw = 0.0; units = 0.0; nfill = 0; mindd = 0.0; prev = c[i]; j = e; ended = False; pnl = 0.0; reason = 0
         expd = False
         while j < hi and j < e + mb:
-            if pexp > 0 and (not expd) and j - e >= pexp:      # as pendentes nao acionadas EXPIRAM (as posicoes abertas continuam)
+            if fimp > 0 and hfim > 0 and nfill > 0 and HR[j] >= hfim and HR[e] < hfim and j - e < 1440:      # fecha tudo no fim do pregao
+                break
+            if (not expd) and ((pexp > 0 and j - e >= pexp) or (pexp == 0 and hfim > 0 and HR[j] >= hfim and HR[e] < hfim)):      # as pendentes nao acionadas EXPIRAM (as posicoes abertas continuam)
                 expd = True
                 for m in range(M): act[m] = act[m] and fl[m]
                 if nfill == 0: ended = True; break
@@ -263,14 +282,14 @@ def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, lo, hi, P, res):
 # ------------------------------------------------------------------ especificacao e estatisticas
 def P_of(D, spec, stress=1.0):
     g = spec["lad"]; return np.array([g["mode"], g["N"], 0, g["d1"], g["ds"], g["gr"], g["lot0"], g["linc"], g["lmul"], g["lotmax"], g["tp"], g["sl"], g["mb"], g["rebar"], g["cool"], D.info["contrato"],
-                                      (D.info["point"] * g.get("slip", 3)) * (2.0 if stress > 1 else 1.0), 1.5 if stress > 1 else 1.0, g.get("side", 0), g.get("comm", 0.0), 1.0 if g["mode"] >= 4 else 0.0, g.get("pexp", 0)], np.float64)
+                                      (D.info["point"] * g.get("slip", 3)) * (2.0 if stress > 1 else 1.0), 1.5 if stress > 1 else 1.0, g.get("side", 0), g.get("comm", 0.0), 0.0, g.get("pexp", 0), g.get("hfim", 0), 1.0 if g.get("fimp") else 0.0, D.info["point"]], np.float64)
 
 def U_of(D, spec):
     return np.full(D.n, D.info["point"]) if spec["lad"]["un"] == 0 else D.atr60
 
 def simular(D, spec, per, stress=1.0):
     lo, hi = D.bounds[per] if isinstance(per, str) else per; sig, anc = arrays(D, spec); res = np.zeros((min(400000, hi - lo + 2), 7))
-    x0, x1, x2, _ = niveis(D, spec); rg = regime_adx(D, spec["lad"].get("rgf", 0)) if spec["lad"]["mode"] >= 4 else np.zeros(D.n, np.int8); n = rodar_ciclos(D.o, D.h, D.l, D.c, D.sp, U_of(D, spec), sig, anc, x0, x1, x2, rg, lo, hi, P_of(D, spec, stress), res); return res[:n]
+    x0, x1, x2, _ = niveis(D, spec); rg = regime_adx(D, spec["lad"].get("rgf", 0)) if spec["lad"]["mode"] >= 4 else np.zeros(D.n, np.int8); n = rodar_ciclos(D.o, D.h, D.l, D.c, D.sp, U_of(D, spec), sig, anc, x0, x1, x2, rg, D.hr, lo, hi, P_of(D, spec, stress), res); return res[:n]
 
 def stats(D, r, per):
     dias = D.dias[per] if isinstance(per, str) else max(1, int((per[1] - per[0]) / 1440 * 5 / 7))
@@ -282,7 +301,7 @@ def stats(D, r, per):
 def descreve(spec):
     g = spec["lad"]; f = spec["filt"]; un = "pts" if g["un"] == 0 else "xATR"
     sinal = spec["fam"] + (" " + ",".join(f"{k}={v}" for k, v in spec["p"].items()) if spec["p"] else ""); fl = ",".join((f"regime={['', 'ALTA', 'BAIXA', 'LATERAL'][v]}" if k == "reg" else f"{k}={v}") for k, v in f.items() if v not in (0, False, 24) and not (k == "h0" and v == 0)) or "sem filtro"
-    esc = {0: f"STOP (rompe) | {g['N']} degraus/lado de {g['d1']:g} +{g['ds']:g}{un}", 1: f"LIMIT (retrai) | {g['N']} degraus/lado de {g['d1']:g} +{g['ds']:g}{un}", 2: f"FIBONACCI (swing {g.get('fw', 240)} min, {g['N']} níveis/lado)", 3: f"PIVOT dia anterior ({g['N']} níveis/lado)", 4: f"FIBO POR REGIME ADX{' (regime forçado ' + ['', 'ALTA', 'BAIXA', 'LATERAL'][g.get('rgf', 0)] + ')' if g.get('rgf', 0) else ''} swing {g.get('fw', 1440)} min, {g['N']} níveis", 5: f"LIMIT por regime ADX | {g['N']} degraus de {g['d1']:g} +{g['ds']:g}{un}"}[g["mode"]] + (f" | pendentes expiram {g['pexp']} min" if g.get("pexp") else "")
+    esc = {0: f"STOP (rompe) | {g['N']} degraus/lado de {g['d1']:g} +{g['ds']:g}{un}", 1: f"LIMIT (retrai) | {g['N']} degraus/lado de {g['d1']:g} +{g['ds']:g}{un}", 2: f"FIBONACCI (swing {g.get('fw', 240)} min, {g['N']} níveis/lado)", 3: f"PIVOT dia anterior ({g['N']} níveis/lado)", 4: f"FIBO DOIS LADOS (swing {g.get('fw', 1440)} min, linhas fixas até {g.get('hfim', 20)}h{', fecha tudo no fim' if g.get('fimp') else ''})", 5: f"LIMIT dois lados, sem Fibo ({g['N']} degraus de {g['d1']:g} +{g['ds']:g}{un}, linhas até {g.get('hfim', 20)}h)"}[g["mode"]] + (f" | pendentes expiram {g['pexp']} min" if g.get("pexp") else "")
     return ((f"[{spec['nome']}] " if spec.get("nome") else "") + f"{spec['sim']} {esc} | lote {g['lot0']:g} +{g['linc']:g}/degrau x{g['lmul']:g} | alvo US${g['tp']:g}"
             f" stop US${g['sl']:g} | max {g['mb']} min | sinal: {sinal} | âncora {['fechamento', 'meio da vela', 'EMA60'][spec['anc']]} | {fl}")
 
@@ -294,13 +313,15 @@ def fixN(g):
     return g
 
 def compat(s):
-    """robos dos modos 4/5 rodam no EA do pacote do usuario (GridAgendado_v2.mq5): so sinal 'sempre', janela de horas simples, sem filtros extras"""
+    """robos dos modos 4/5 rodam no EA do pacote do usuario (GridAgendado_v2.mq5 v2.13): so sinal 'sempre', janela de horas simples, dois lados, sem filtros extras"""
     g = s["lad"]
     if g["mode"] in (2, 3): s["anc"] = 0      # estes modos nao usam a ancora
     if g["mode"] >= 4:
-        s["fam"] = "sempre"; s["p"] = {}; s["anc"] = 0; f = s["filt"]; f.update(vol=0, sexta=0, spread=0, reg=0); g["un"] = 0; g["gr"] = 1.0; g["lmul"] = 1.0; g["side"] = 0; g["rebar"] = 99999
-        if f.get("h0", 0) >= f.get("h1", 24): f["h0"], f["h1"] = 0, 24
-        g.setdefault("rgf", 0); g.setdefault("pexp", 60)
+        s["fam"] = "sempre"; s["p"] = {}; s["anc"] = 0; f = s["filt"]; f.update(vol=0, sexta=0, spread=0, reg=0); g["un"] = 0; g["gr"] = 1.0; g["lmul"] = 1.0; g["rebar"] = 99999; g["N"] = min(g["N"], 5)
+        g["hfim"] = g.get("hfim", 20) or 20; g.setdefault("fimp", 0); g.setdefault("pexp", 0)
+        if f.get("h0", 0) >= f.get("h1", 24) or (f.get("h0", 0), f.get("h1", 24)) == (0, 24): f["h0"], f["h1"] = 8, g["hfim"]
+        f["h1"] = min(f["h1"], g["hfim"])
+        if f["h0"] >= f["h1"]: f["h0"] = max(0, f["h1"] - 3)
     return s
 
 def rand_lad(rng, sim):
@@ -308,7 +329,7 @@ def rand_lad(rng, sim):
     if un == 0: d1 = rng.choice(S["d1p"]); ds = rng.choice(S["pts"])
     else: d1 = rng.choice([0.3, 0.5, 0.75, 1.0, 1.5]); ds = rng.choice([0.3, 0.5, 0.75, 1.0])
     g = dict(mode=mode, N=N, d1=d1, ds=ds, gr=rng.choice([1.0, 1.0, 1.1, 1.25]), lot0=rng.choice([0.01, 0.01, 0.02]), linc=rng.choice([0.0, 0.0, 0.5, 1.0, 1.0]), lmul=rng.choice([1.0, 1.0, 1.0, 1.2]), lotmax=rng.choice([0.1, 0.2, 0.5]),
-             tp=rng.choice([1, 2, 3, 3, 5, 8, 12]), sl=rng.choice([0, 20, 40, 80, 150, 300]), mb=rng.choice([60, 120, 240, 480, 720, 1440]), rebar=rng.choice([30, 60, 120, 240, 99999]), cool=rng.choice([0, 1, 5, 15, 30, 60]), un=un, side=rng.choice([0, 0, 0, 1, 2]), fw=rng.choice([120, 240, 480, 1440]), rgf=rng.choice([0, 0, 0, 1, 2, 3]), pexp=rng.choice([0, 30, 60, 60, 120]))
+             tp=rng.choice([1, 2, 3, 3, 5, 8, 12]), sl=rng.choice([0, 20, 40, 80, 150, 300]), mb=rng.choice([60, 120, 240, 480, 720, 1440]), rebar=rng.choice([30, 60, 120, 240, 99999]), cool=rng.choice([0, 1, 5, 15, 30, 60]), un=un, side=rng.choice([0, 0, 0, 1, 2]), fw=rng.choice([120, 240, 480, 1440]), rgf=rng.choice([0, 0, 0, 1, 2, 3]), pexp=rng.choice([0, 0, 0, 30, 60, 120]), hfim=rng.choice([18, 20, 22]), fimp=rng.choice([0, 0, 1]))
     if g["mode"] == 4: g["fw"] = rng.choice([720, 1440, 1440, 2880])
     return fixN(g)
 
@@ -325,7 +346,7 @@ def rand_spec(rng, sim):
     return compat(dict(sim=sim, fam=fam, p=p, filt=f, anc=rng.choice([0, 0, 1, 2]), lad=rand_lad(rng, sim)))
 
 CH = dict(N=[3, 4, 5, 6, 8, 10], tp=[1, 2, 3, 5, 8, 12], sl=[0, 20, 40, 80, 150, 300], mb=[60, 120, 240, 480, 720, 1440], rebar=[30, 60, 120, 240, 99999], cool=[0, 1, 5, 15, 30, 60], lot0=[0.01, 0.02, 0.03], linc=[0.0, 0.5, 1.0, 1.5],
-          lmul=[1.0, 1.1, 1.2], gr=[1.0, 1.1, 1.25], lotmax=[0.1, 0.2, 0.5], mode=[0, 1, 2, 3, 4, 5], side=[0, 0, 1, 2], fw=[120, 240, 480, 720, 1440, 2880], rgf=[0, 0, 1, 2, 3], pexp=[0, 30, 60, 120])
+          lmul=[1.0, 1.1, 1.2], gr=[1.0, 1.1, 1.25], lotmax=[0.1, 0.2, 0.5], mode=[0, 1, 2, 3, 4, 5], side=[0, 0, 1, 2], fw=[120, 240, 480, 720, 1440, 2880], pexp=[0, 0, 30, 60, 120], hfim=[18, 20, 22], fimp=[0, 0, 1])
 def mutate(spec, rng):
     s = json.loads(json.dumps(spec)); g = s["lad"]; sim = s["sim"]; S = SIMB[sim]
     for _ in range(rng.choice([1, 1, 2, 3])):
@@ -347,14 +368,14 @@ def modelo_usuario(sim, d1=None, ds=None, N=6, lot0=0.01, tp=3.0, mode=0, sl=0, 
     return dict(sim=sim, fam="sempre", p={}, filt=dict(h0=0, h1=24, vol=0, sexta=1, spread=0, reg=0), anc=0, lad=dict(mode=mode, N=N, d1=d1, ds=ds, gr=1.0, lot0=lot0, linc=1.0, lmul=1.0, lotmax=0.5, tp=tp, sl=sl, mb=mb, rebar=99999, cool=1, un=0, side=0, fw=240))
 
 def pacote_usuario(sim):
-    """os presets do pacote GridAgendado v2 do usuario, reproduzidos no simulador (mesma logica do GridAgendado_v2.mq5)"""
-    S = SIMB[sim]; spm = 60 if sim == "XAUUSD" else 30; out = []
-    def mk(nome, mode, rgf=0, h1=11, fw=1440):
-        sp = modelo_usuario(sim, d1=100, ds=100, N=5, lot0=0.01, tp=3.0, mode=1, sl=15, mb=100000); g = sp["lad"]; g.update(mode=mode, rgf=rgf, pexp=60, fw=fw, linc=1.0, cool=1, rebar=99999)
+    """os presets do pacote GridAgendado v2.13 do usuario (dois lados, linhas fixas ate 20h), reproduzidos no simulador"""
+    spm = 60 if sim == "XAUUSD" else 30; out = []
+    def mk(nome, mode=4, h1=11, fw=1440, side=0, fimp=0):
+        sp = modelo_usuario(sim, d1=100, ds=100, N=5, lot0=0.01, tp=3.0, mode=1, sl=15, mb=100000); g = sp["lad"]; g.update(mode=mode, pexp=0, hfim=20, fimp=fimp, fw=fw, linc=1.0, cool=1, rebar=99999, side=side)
         sp["filt"] = dict(h0=8, h1=h1, vol=0, sexta=0, spread=0, reg=0, spmax=spm); sp["nome"] = nome; return sp
     if sim == "XAUUSD":
-        out += [mk("01 AUTO Fibo Pregão", 4), mk("03 só ALTA forçada", 4, 1), mk("04 só BAIXA forçada", 4, 2), mk("05 só LATERAL forçada", 4, 3), mk("06 Fibo contínuo (sem janela)", 4, h1=20), mk("07 CONTROLE sem Fibo", 5)]
-    else: out += [mk("02 AUTO Fibo Pregão", 4), mk("08 Fibo swing 48h", 4, fw=2880), mk("07 CONTROLE sem Fibo", 5)]
+        out += [mk("01 dois lados Fibo + janela 3h"), mk("03 só Buy Limit (baixo)", side=2), mk("04 só Sell Limit (cima)", side=1), mk("05 dois lados, pregão todo", h1=20), mk("06 CONTROLE sem Fibo", mode=5), mk("08 fecha tudo às 20h", fimp=1)]
+    else: out += [mk("02 dois lados Fibo + janela 3h"), mk("07 swing 48h", fw=2880), mk("06 CONTROLE sem Fibo", mode=5)]
     return out
 
 def sementes(sim):
@@ -477,11 +498,11 @@ class FabricaAgenda:
 # ------------------------------------------------------------------ exportar MT5
 def set_pacote(spec, esc, rid):
     g = spec["lad"]; f = spec["filt"]; n = g["N"]; lots = [max(0.01, round(g["lot0"] * (1 + k * g["linc"]) * g["lmul"] ** k, 2)) for k in range(n)]; lots = [round(w * max(1, esc), 2) for w in lots]
-    dist = [g["d1"] + k * g["ds"] for k in range(n)]; h0, h1 = f.get("h0", 0), f.get("h1", 24); janela = (h1 - h0) if (h0, h1) != (0, 24) else 0
-    L = ["; gerado pela Fábrica (posições agendadas) para o robô GridAgendado_v2.mq5 do seu pacote - gráfico M5", f"InpDistancias={','.join(str(int(x)) for x in dist)}", f"InpLotes={','.join(f'{w:.2f}' for w in lots)}", f"InpAlvoLucroUSD={g['tp'] * max(1, esc):.2f}",
-         f"InpPerdaMaxUSD={(g['sl'] if g['sl'] > 0 else 9999) * max(1, esc):.2f}", f"InpExpiracaoMin={int(g.get('pexp', 0))}", f"InpCooldownSeg={max(1, int(g['cool'])) * 60}", f"InpMaxSpreadPontos={int(f.get('spmax', 0))}", f"InpHoraInicio={h0}", f"InpHoraFim={h1}",
-         f"InpMagic={8700000 + int(abs(rid)) % 99999}", "InpComentario=GridAgendadoV2", "InpUsarRegime=true", f"InpForcarRegime={int(g.get('rgf', 0))}", "InpADXPeriodo=14", "InpADXTendencia=25.0", "InpADXLateral=20.0", "InpEMAPeriodo=50",
-         f"InpUsarFibo={'true' if g['mode'] == 4 else 'false'}", "InpFiboNiveis=0.236,0.382,0.500,0.618,0.786", f"InpFiboBarras={int(g.get('fw', 1440)) // 5}", "InpSoNaJanelaPregao=false", "InpJanelaPregaoHoras=3"]
+    dist = [g["d1"] + k * g["ds"] for k in range(n)]; h0, h1, hf = f.get("h0", 8), f.get("h1", 20), g.get("hfim", 20); lados = {0: 0, 2: 1, 1: 2}[g.get("side", 0)]      # EA: 1 = so Buy Limit (embaixo), 2 = so Sell Limit (em cima)
+    L = ["; gerado pela Fábrica (posições agendadas) para o robô GridAgendado_v2.mq5 (v2.13) do seu pacote - gráfico M5", f"InpDistancias={','.join(str(int(x)) for x in dist)}", f"InpLotes={','.join(f'{w:.2f}' for w in lots)}", f"InpAlvoLucroUSD={g['tp'] * max(1, esc):.2f}",
+         f"InpPerdaMaxUSD={(g['sl'] if g['sl'] > 0 else 9999) * max(1, esc):.2f}", f"InpExpiracaoMin={int(g.get('pexp', 0))}", f"InpCooldownSeg={max(1, int(g['cool'])) * 60}", f"InpMaxSpreadPontos={int(f.get('spmax', 0))}", f"InpHoraInicio={h0}", f"InpHoraFim={hf}",
+         f"InpMagic={8700000 + int(abs(rid)) % 99999}", "InpComentario=GridAgendadoV2", "InpDesvioPontos=30", f"InpFecharNoFimPregao={'true' if g.get('fimp') else 'false'}", "InpUsarRegime=true", "InpForcarRegime=0", "InpADXPeriodo=14", "InpADXTendencia=25.0", "InpADXLateral=20.0", "InpEMAPeriodo=50",
+         f"InpUsarFibo={'true' if g['mode'] == 4 else 'false'}", "InpFiboNiveis=0.236,0.382,0.500,0.618,0.786", f"InpFiboBarras={int(g.get('fw', 1440)) // 5}", f"InpSoNaJanelaPregao={'true' if h1 < hf else 'false'}", f"InpJanelaPregaoHoras={max(1, h1 - h0)}", f"InpLados={lados}"]
     return "\n".join(L) + "\n"
 
 def zip_ea(D, r, cfg):
@@ -501,3 +522,13 @@ def zip_ea(D, r, cfg):
         else: z.writestr(nome + ".mq5", mq)
         z.writestr("LEIA-ME.txt", "\n".join(rel))
     return nome, bio.getvalue()
+
+
+def codigo_ea(D, r, cfg):
+    """texto para copiar e colar no MetaEditor: lista de (titulo, nome_arquivo, texto)"""
+    import export_agenda as EX
+    spec = r["spec"]; esc = int(r["det"].get("escala", 1)) if r.get("etapa", 0) >= 5 else 1
+    if spec["lad"]["mode"] >= 4:
+        mq = open(os.path.join(HERE, "ea_usuario", "GridAgendado_v2.mq5"), encoding="utf-8", errors="replace").read()
+        return [("1) Arquivo .set (Entradas > Carregar, ou copie os valores)", f"Agenda_{spec['sim']}_{r['id']}.set", set_pacote(spec, esc, r["id"])), ("2) Robô do seu pacote (GridAgendado_v2.mq5 v2.13, sem alterações)", "GridAgendado_v2.mq5", mq)]
+    return [("Código do robô (.mq5)", f"Agenda_{spec['sim']}_{r['id']}.mq5", EX.gen(spec, r["id"], r["desc"], esc))]

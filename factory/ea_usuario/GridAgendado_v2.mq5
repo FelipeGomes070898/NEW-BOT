@@ -7,7 +7,7 @@
 //| VALIDACAO PENDENTE: Strategy Tester HFM ticks reais ano completo |
 //+------------------------------------------------------------------+
 #property copyright "Felipe — uso pessoal"
-#property version   "2.00"
+#property version   "2.13"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -15,19 +15,22 @@
 #include <Trade\OrderInfo.mqh>
 
 enum ENUM_FORCAR_REGIME { REG_AUTO=0, REG_ALTA=1, REG_BAIXA=2, REG_LATERAL=3 };
+enum ENUM_LADOS { LADOS_AMBOS=0, LADOS_SO_COMPRA=1, LADOS_SO_VENDA=2 };
 
 //--- Cesta / risco (herdado da v1)
 input string InpDistancias = "100,200,300,400,500";     // Distancias em pontos (modo SEM fibo)
 input string InpLotes      = "0.01,0.02,0.03,0.04,0.05"; // Lote por nivel
 input double InpAlvoLucroUSD   = 3.0;                   // Alvo da cesta (US$)
 input double InpPerdaMaxUSD    = 15.0;                  // Stop da cesta (US$)
-input int    InpExpiracaoMin   = 60;                    // Expiracao das pendentes (min, 0=GTC)
+input int    InpExpiracaoMin   = 0;                     // Expiracao das pendentes (min; 0 = linhas ficam ate o fim do pregao/HoraFim)
 input int    InpCooldownSeg    = 60;                    // Pausa entre ciclos (s)
 input int    InpMaxSpreadPontos= 60;                    // Spread maximo em pontos (0=ignora)
 input int    InpHoraInicio     = 8;                     // Inicio do pregao (hora servidor)
 input int    InpHoraFim        = 20;                    // Fim do pregao (hora servidor)
 input long   InpMagic          = 20261220;              // Magic Number
 input string InpComentario     = "GridAgendadoV2";
+input int    InpDesvioPontos   = 30;                    // Desvio max. ao fechar a mercado (pontos)
+input bool   InpFecharNoFimPregao = false;              // Fechar TUDO ao fim do pregao (HoraFim)? padrao: nao, espera alvo/stop
 //--- Regime de mercado
 input bool   InpUsarRegime     = true;                  // Ligar detector de regime (ADX/DI/EMA)
 input ENUM_FORCAR_REGIME InpForcarRegime = REG_AUTO;    // AUTO ou forcar (p/ TESTE A/B no Tester)
@@ -41,10 +44,13 @@ input string InpFiboNiveis     = "0.236,0.382,0.500,0.618,0.786"; // Niveis Fibo
 input int    InpFiboBarras     = 288;                   // Barras do swing de referencia (288 M5 = 24h)
 input bool   InpSoNaJanelaPregao = true;                // Armar so na janela inicial do pregao
 input int    InpJanelaPregaoHoras = 3;                  // Duracao da janela inicial (h)
+input ENUM_LADOS InpLados = LADOS_AMBOS;                // REGRA DO FELIPE: AMBOS = Buy Limit embaixo + Sell Limit em cima, sempre
 
 CTrade trade; CPositionInfo pos; COrderInfo ord;
 double g_dist[]; double g_lots[]; double g_fibo[];
 datetime g_cooldownUntil = 0; datetime g_lastBar = 0;
+bool g_fechando = false; string g_motivoFecho = ""; // TRAVA de fechamento: bateu alvo/stop -> fecha TUDO ate zerar
+ulong g_commIds[]; double g_commVals[]; // cache da comissao de abertura por posicao (evita ler historico a cada tick)
 int hADX, hEMA;
 
 bool ParseList(string s, double &out[]) {
@@ -62,17 +68,46 @@ int CountMy(bool positions) {
    else { for(int i=OrdersTotal()-1;i>=0;i--) if(ord.SelectByIndex(i)&&IsMyOrder()) c++; }
    return c;
 }
+// Comissao ja cobrada na abertura da posicao (deal de entrada no historico).
+// POSITION_PROFIT nao inclui comissao nem swap: sem isto o "US$ 3" seria bruto.
+double OpenCommission(ulong positionId) {
+   for(int i=0;i<ArraySize(g_commIds);i++) if(g_commIds[i]==positionId) return g_commVals[i];
+   double comm=0;
+   if(HistorySelectByPosition(positionId)) {
+      for(int i=HistoryDealsTotal()-1;i>=0;i--) {
+         ulong tk=HistoryDealGetTicket(i); if(tk==0) continue;
+         if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(tk,DEAL_ENTRY)==DEAL_ENTRY_IN)
+            comm+=HistoryDealGetDouble(tk,DEAL_COMMISSION)+HistoryDealGetDouble(tk,DEAL_FEE);
+      }
+   }
+   int n=ArraySize(g_commIds); ArrayResize(g_commIds,n+1); ArrayResize(g_commVals,n+1);
+   g_commIds[n]=positionId; g_commVals[n]=comm;
+   return comm;
+}
 double BasketProfit() {
+   // LIQUIDO estimado: lucro + swap + comissao de abertura + reserva igual p/ a
+   // comissao de fechamento (se o broker cobra round-turn na abertura, a reserva
+   // so faz o alvo ser atingido um pouco depois — nunca abaixo dos US$ 3 liquidos).
    double p=0;
-   for(int i=PositionsTotal()-1;i>=0;i--) if(pos.SelectByIndex(i)&&IsMyPosition()) p+=pos.Profit()+pos.Swap();
+   for(int i=PositionsTotal()-1;i>=0;i--) if(pos.SelectByIndex(i)&&IsMyPosition()) {
+      double comm=OpenCommission(pos.Identifier());
+      p+=pos.Profit()+pos.Swap()+comm+MathMin(comm,0.0);
+   }
    return p;
 }
 void DeleteAllPending() {
-   for(int i=OrdersTotal()-1;i>=0;i--) if(ord.SelectByIndex(i)&&IsMyOrder()) trade.OrderDelete(ord.Ticket());
+   for(int i=OrdersTotal()-1;i>=0;i--) if(ord.SelectByIndex(i)&&IsMyOrder()) {
+      ulong tk=ord.Ticket();
+      if(!trade.OrderDelete(tk)) Print("Falha ao apagar pendente ",tk," retcode=",trade.ResultRetcode());
+   }
 }
 void CloseAll() {
-   for(int i=PositionsTotal()-1;i>=0;i--) if(pos.SelectByIndex(i)&&IsMyPosition()) trade.PositionClose(pos.Ticket());
-   DeleteAllPending();
+   DeleteAllPending(); // 1o as pendentes: nenhuma ordem nova pode acionar durante o fechamento
+   for(int i=PositionsTotal()-1;i>=0;i--) if(pos.SelectByIndex(i)&&IsMyPosition()) {
+      ulong tk=pos.Ticket();
+      if(!trade.PositionClose(tk)) Print("Falha ao fechar posicao ",tk," retcode=",trade.ResultRetcode()," — a trava retenta");
+   }
+   DeleteAllPending(); // 2a varredura: apaga qualquer pendente que tenha sobrado
 }
 bool InSession() {
    MqlDateTime t; TimeToStruct(TimeTradeServer(), t);
@@ -113,40 +148,64 @@ void PlacePending(bool isBuy, double price, double lot, datetime exp, ENUM_ORDER
    if(!ok) Print("Ordem rejeitada retcode=",trade.ResultRetcode()," preco=",DoubleToString(price,_Digits));
 }
 void PlaceGrid() {
+   // REGRA DO FELIPE (2026-12-20): posiciona nos DOIS lados, sempre.
+   // Nivel de Fibo ACIMA do preco atual = Sell Limit (pega em cima, retrocede p/ baixo).
+   // Nivel de Fibo ABAIXO do preco atual = Buy Limit (pega embaixo, retrocede p/ cima).
+   // Qualquer lado que acionar, se a cesta bater +US$ 3 liquidos, fecha TUDO.
+   // O regime (ADX) agora e so REGISTRO no log p/ a analise dos testes — nao bloqueia
+   // lado nenhum. InpLados=AMBOS e o padrao; SO_COMPRA/SO_VENDA existem so p/ teste A/B.
    int regime = DetectRegime();
-   if(regime==0){ Print("Regime TRANSICAO — nao arma neste ciclo."); return; }
    double ask=SymbolInfoDouble(_Symbol,SYMBOL_ASK), bid=SymbolInfoDouble(_Symbol,SYMBOL_BID);
    double pt=SymbolInfoDouble(_Symbol,SYMBOL_POINT);
    long stopsLvl=SymbolInfoInteger(_Symbol,SYMBOL_TRADE_STOPS_LEVEL);
    double minDist=(stopsLvl+1)*pt;
-   datetime exp = InpExpiracaoMin>0 ? TimeTradeServer()+InpExpiracaoMin*60 : 0;
-   ENUM_ORDER_TYPE_TIME tt = InpExpiracaoMin>0 ? ORDER_TIME_SPECIFIED : ORDER_TIME_GTC;
-   string rname = regime==1?"ALTA":(regime==2?"BAIXA":"LATERAL");
+   // Linhas do grafico do Felipe: as pendentes ficam posicionadas o pregao inteiro,
+   // esperando o preco chegar na 1a, na 2a linha... Expiracao padrao = HoraFim de hoje.
+   datetime exp; ENUM_ORDER_TYPE_TIME tt;
+   long emode = SymbolInfoInteger(_Symbol,SYMBOL_EXPIRATION_MODE);
+   if(InpExpiracaoMin>0){ exp=TimeTradeServer()+InpExpiracaoMin*60; tt=ORDER_TIME_SPECIFIED; }
+   else if((emode & 4)==4){
+      MqlDateTime ts; TimeToStruct(TimeTradeServer(),ts); ts.hour=InpHoraFim; ts.min=0; ts.sec=0;
+      exp=StructToTime(ts); if(exp<=TimeTradeServer()) exp+=86400; tt=ORDER_TIME_SPECIFIED;
+   } else { exp=0; tt=ORDER_TIME_GTC; } // broker sem expiracao especificada: GTC (a trava/fim de pregao limpa)
+   string rname = regime==1?"ALTA":(regime==2?"BAIXA":(regime==3?"LATERAL":"TRANSICAO"));
+   bool querCompra = (InpLados!=LADOS_SO_VENDA);
+   bool querVenda  = (InpLados!=LADOS_SO_COMPRA);
+   int nLots = ArraySize(g_lots);
 
    if(InpUsarFibo) {
       double hi, lo;
       if(!SwingLevels(hi,lo)){ Print("Swing invalido — nao arma."); return; }
       double range=hi-lo;
-      int n=MathMin(ArraySize(g_fibo), ArraySize(g_lots));
-      Print("ARMOU regime=",rname," swing High=",DoubleToString(hi,_Digits)," Low=",DoubleToString(lo,_Digits));
-      for(int i=0;i<n;i++){
-         double f=g_fibo[i]; double lot=NormLot(g_lots[i]);
-         if(regime==1){ // ALTA: compra o retrocesso (pullback) nos Fibo abaixo da maxima
-            double p=hi-range*f; if(p<ask-minDist) PlacePending(true, p, lot, exp, tt);
-         } else if(regime==2){ // BAIXA: vende o retrocesso (repique) nos Fibo acima da minima
-            double p=lo+range*f; if(p>bid+minDist) PlacePending(false, p, lot, exp, tt);
-         } else { // LATERAL: compra na zona baixa do range e vende na zona alta
-            double pb=lo+range*(1.0-f); if(pb<ask-minDist) PlacePending(true,  pb, lot, exp, tt);
-            double ps=lo+range*f;       if(ps>bid+minDist) PlacePending(false, ps, lot, exp, tt);
+      // Uniao dos niveis Fibo medidos dos dois extremos (sem duplicar)
+      double lv[]; int nl=0;
+      for(int i=0;i<ArraySize(g_fibo);i++){
+         double cand[2]; cand[0]=hi-range*g_fibo[i]; cand[1]=lo+range*g_fibo[i];
+         for(int k=0;k<2;k++){
+            bool dup=false;
+            for(int j=0;j<nl;j++) if(MathAbs(lv[j]-cand[k])<pt*0.6) dup=true;
+            if(!dup){ ArrayResize(lv,nl+1); lv[nl]=cand[k]; nl++; }
          }
       }
+      // Separa por lado em relacao ao preco atual e ordena do mais perto p/ o mais longe
+      double buys[], sells[]; int nb=0, ns=0;
+      for(int i=0;i<nl;i++){
+         if(lv[i]<ask-minDist){ ArrayResize(buys,nb+1); buys[nb]=lv[i]; nb++; }
+         else if(lv[i]>bid+minDist){ ArrayResize(sells,ns+1); sells[ns]=lv[i]; ns++; }
+      }
+      for(int i=0;i<nb;i++) for(int j=i+1;j<nb;j++) if(buys[j]>buys[i]){ double t=buys[i]; buys[i]=buys[j]; buys[j]=t; }
+      for(int i=0;i<ns;i++) for(int j=i+1;j<ns;j++) if(sells[j]<sells[i]){ double t=sells[i]; sells[i]=sells[j]; sells[j]=t; }
+      Print("ARMOU DOIS LADOS regime(info)=",rname," swing High=",DoubleToString(hi,_Digits),
+            " Low=",DoubleToString(lo,_Digits)," buys=",nb," sells=",ns);
+      if(querCompra) for(int i=0;i<MathMin(nb,nLots);i++) PlacePending(true,  buys[i],  NormLot(g_lots[i]), exp, tt);
+      if(querVenda)  for(int i=0;i<MathMin(ns,nLots);i++) PlacePending(false, sells[i], NormLot(g_lots[i]), exp, tt);
    } else {
-      int n=MathMin(ArraySize(g_dist), ArraySize(g_lots));
-      Print("ARMOU (sem fibo) regime=",rname);
+      int n=MathMin(ArraySize(g_dist), nLots);
+      Print("ARMOU DOIS LADOS (sem fibo) regime(info)=",rname);
       for(int i=0;i<n;i++){
          double d=MathMax(g_dist[i],(double)stopsLvl+1)*pt; double lot=NormLot(g_lots[i]);
-         if(regime==1 || regime==3) PlacePending(true,  bid-d, lot, exp, tt); // Buy Limit abaixo
-         if(regime==2 || regime==3) PlacePending(false, ask+d, lot, exp, tt); // Sell Limit acima
+         if(querCompra) PlacePending(true,  bid-d, lot, exp, tt); // Buy Limit abaixo
+         if(querVenda)  PlacePending(false, ask+d, lot, exp, tt); // Sell Limit acima
       }
    }
 }
@@ -157,17 +216,51 @@ int OnInit() {
       return INIT_PARAMETERS_INCORRECT;
    hADX=iADX(_Symbol,PERIOD_CURRENT,InpADXPeriodo);
    hEMA=iMA(_Symbol,PERIOD_CURRENT,InpEMAPeriodo,0,MODE_EMA,PRICE_CLOSE);
+   trade.SetExpertMagicNumber(InpMagic);
+   trade.SetDeviationInPoints(InpDesvioPontos);   // sem isto, desvio 0 = requote no ouro rapido
+   trade.SetTypeFillingBySymbol(_Symbol);         // filling do broker p/ este simbolo (evita retcode 10030 ao fechar)
+   trade.SetAsyncMode(false);
+   if(!MQLInfoInteger(MQL_TESTER)) EventSetTimer(1); // live: retenta fechar mesmo sem tick (no Tester o tick e denso e o timer so pesaria)
    return INIT_SUCCEEDED;
 }
-void OnTick() {
-   if(CountMy(true)>0){
-      double p=BasketProfit();
-      if(p>=InpAlvoLucroUSD || p<=-InpPerdaMaxUSD){
-         CloseAll(); g_cooldownUntil=TimeCurrent()+InpCooldownSeg;
-         Print("Cesta fechada. Resultado do ciclo: ", DoubleToString(p,2));
+// Retorna true se a cesta esta aberta/fechando (nada de armar grid novo).
+bool CheckBasket() {
+   // TRAVA DE FECHAMENTO: bateu o alvo (US$ 3 liquidos) ou o stop -> fecha TUDO ate
+   // zerar, mesmo se o preco voltar no meio. Sem excecao e sem posicao parcial.
+   if(g_fechando){
+      CloseAll();
+      if(CountMy(true)==0 && CountMy(false)==0){
+         g_fechando=false; g_cooldownUntil=TimeCurrent()+InpCooldownSeg;
+         Print("Cesta TOTALMENTE fechada. Motivo: ", g_motivoFecho);
       }
-      return;
+      return true;
    }
+   if(CountMy(true)>0){
+      double p=BasketProfit(); // soma LIQUIDA de TODAS as posicoes abertas do EA neste simbolo
+      MqlDateTime t; TimeToStruct(TimeTradeServer(), t);
+      bool fimPregao = InpFecharNoFimPregao && (t.hour>=InpHoraFim || t.hour<InpHoraInicio);
+      if(p>=InpAlvoLucroUSD){
+         g_fechando=true; g_motivoFecho="ALVO atingido: cesta liquida >= US$ "+DoubleToString(InpAlvoLucroUSD,2)+" (estava "+DoubleToString(p,2)+")";
+         CloseAll();
+      } else if(p<=-InpPerdaMaxUSD){
+         g_fechando=true; g_motivoFecho="STOP da cesta: <= -US$ "+DoubleToString(InpPerdaMaxUSD,2)+" (estava "+DoubleToString(p,2)+")";
+         CloseAll();
+      } else if(fimPregao){
+         g_fechando=true; g_motivoFecho="FIM DO PREGAO (InpFecharNoFimPregao) — cesta estava US$ "+DoubleToString(p,2);
+         CloseAll();
+      }
+      return true;
+   }
+   // Sem posicao aberta, mas com pendentes fora do pregao: apaga se a opcao estiver ligada.
+   if(InpFecharNoFimPregao && CountMy(false)>0) {
+      MqlDateTime t; TimeToStruct(TimeTradeServer(), t);
+      if(t.hour>=InpHoraFim || t.hour<InpHoraInicio) DeleteAllPending();
+   }
+   return false;
+}
+void OnTimer(){ CheckBasket(); } // 1s: fecha/retenta mesmo sem tick novo
+void OnTick() {
+   if(CheckBasket()) return;
    if(CountMy(false)>0) return;
    if(TimeCurrent()<g_cooldownUntil) return;
    if(!InSession()) return;
@@ -177,4 +270,4 @@ void OnTick() {
    g_lastBar=bar;
    PlaceGrid();
 }
-void OnDeinit(const int reason){ IndicatorRelease(hADX); IndicatorRelease(hEMA); }
+void OnDeinit(const int reason){ EventKillTimer(); IndicatorRelease(hADX); IndicatorRelease(hEMA); }

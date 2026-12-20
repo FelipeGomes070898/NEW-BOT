@@ -129,6 +129,10 @@ class H(BaseHTTPRequestHandler):
             f = AG["f"]; r = f.achar(int(q.get("id", ["-1"])[0])) if f else None
             if not r: return self.send(404, '{"erro":"robô não encontrado"}')
             import agenda; nm, z = agenda.zip_ea(f.D, r, f.cfg); self.send_response(200); self.send_header("Content-Type", "application/zip"); self.send_header("Content-Disposition", f'attachment; filename="{nm}.zip"'); self.send_header("Content-Length", str(len(z))); self.end_headers(); self.wfile.write(z); return
+        if u.path == "/api/ag/code":
+            f = AG["f"]; r = f.achar(int(q.get("id", ["-1"])[0])) if f else None
+            if not r: return self.send(404, '{"erro":"robô não encontrado"}')
+            import agenda; return self.send(200, json.dumps([dict(titulo=a, nome=b, texto=c) for a, b, c in agenda.codigo_ea(f.D, r, f.cfg)]))
         if u.path == "/api/iq/state": return self.send(200, json.dumps(dict(rodando=IQ["rodando"], log=IQ["log"][-60:], res=IQ["res"], multi=IQ["multi"], fab=IQ["fab"], form=IQ["form"], prog=IQ["prog"], err=IQ["err"]), default=str))
         if u.path == "/api/iq/robo":
             import zipfile, io; pasta = os.path.join(HERE, "aprovados", "velas_iq")
