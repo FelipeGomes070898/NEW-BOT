@@ -11,6 +11,14 @@ LOG = "/content/instalar_mt5.log"
 
 
 def sh(cmd, env=None, timeout=1800):
+    try:
+        return _sh(cmd, env, timeout)
+    except subprocess.TimeoutExpired:
+        print(f"$ {cmd}\nTEMPO ESGOTADO ({timeout}s)", flush=True)
+        return -9
+
+
+def _sh(cmd, env=None, timeout=1800):
     e = dict(os.environ)
     if env:
         e.update(env)
@@ -22,8 +30,9 @@ def sh(cmd, env=None, timeout=1800):
 
 os.makedirs(DIR, exist_ok=True)
 print("1/4 instalando wine e xvfb (apt)...", flush=True)
-sh("dpkg --add-architecture i386; apt-get update -qq")
-sh("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wine wine64 xvfb cabextract")
+if sh("which wine64 || which wine") != 0:
+    sh("dpkg --add-architecture i386; apt-get update -qq")
+    sh("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wine wine64 xvfb cabextract")
 
 print("2/4 baixando instalador oficial da HFM...", flush=True)
 if not (os.path.exists(EXE) and os.path.getsize(EXE) > 1_000_000):
@@ -31,9 +40,9 @@ if not (os.path.exists(EXE) and os.path.getsize(EXE) > 1_000_000):
 print("tamanho:", os.path.getsize(EXE) if os.path.exists(EXE) else 0, "bytes", flush=True)
 
 print("3/4 rodando instalador (silencioso, dentro do wine)...", flush=True)
-env = {"WINEPREFIX": PFX, "WINEARCH": "win64", "DISPLAY": ":99", "WINEDEBUG": "-all"}
+env = {"WINEPREFIX": PFX, "WINEARCH": "win64", "DISPLAY": ":99", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml=d"}
 subprocess.Popen("Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1", shell=True, start_new_session=True)
-sh("wineboot -i", env=env, timeout=600)
+sh("timeout 240 wineboot -u", env=env, timeout=300)
 sh(f"wine {EXE} /auto", env=env, timeout=1500)
 
 print("4/4 procurando terminal64.exe...", flush=True)
