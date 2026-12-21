@@ -1,0 +1,81 @@
+# Células do juiz final MT5 — colar no fim do `Fabrica_de_Robos_Colab.ipynb`
+
+O funil da fábrica é só triagem: quem passa em tudo ainda é **candidato**.
+A aprovação de verdade é o Strategy Tester do MT5 (cada tick baseado em
+ticks reais da HFM, ano completo), rodando aqui dentro do Colab via Wine.
+Cole as 3 células abaixo **depois da célula 8**, na ordem. A lógica fica em
+`factory/mt5_judge.py` (atualiza com a célula 2, sem precisar trocar o notebook).
+
+**Antes de rodar a célula 10**, crie nos Secrets do Colab (ícone de chave à
+esquerda do notebook) os dados da sua conta **DEMO** HFM — é ela que baixa os
+ticks reais da HFM:
+
+- `MT5_LOGIN` — número da conta demo
+- `MT5_PASSWORD` — senha da conta demo
+- `MT5_SERVER` — servidor da conta (o nome que aparece no seu MT5)
+
+Sem esses 3 Secrets a célula 10 para e diz o que falta. Nada é inventado.
+
+---
+
+## Célula 9 — Preparar o MetaTrader (Wine)
+
+```python
+#@title 9) Juiz final MT5: preparar o MetaTrader (Wine, sem tela) { display-mode: "form" }
+# Instala/restaura o MT5 dentro do Colab: tela virtual (Xvfb) + Wine + script
+# oficial da MetaQuotes. O prefixo fica salvo no Drive
+# (Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz) — nas próximas sessões ele
+# restaura em vez de instalar do zero. Rode UMA vez por sessão, antes da 10.
+import os, sys, importlib
+ROOT = globals().get('ROOT') or '/content/NEW-BOT'; FAC = ROOT + '/factory'
+sys.path.insert(0, FAC)
+import mt5_judge; importlib.reload(mt5_judge)
+mt5_judge.preparar()
+```
+
+## Célula 10 — Julgar os aprovados da fábrica
+
+```python
+#@title 10) Juiz final MT5: julgar os aprovados da fábrica { display-mode: "form" }
+# Pega os robôs que passaram em TODAS as etapas da fábrica (a penúltima etapa
+# do funil) e roda cada um no Strategy Tester: XAUUSD M5, cada tick baseado
+# em ticks reais, ano completo, depósito e portão de factory/config.py.
+# Quem já tem veredito NÃO é julgado de novo. Pode levar muitos minutos por
+# robô (ano inteiro em ticks reais) — deixe rodando.
+import os, sys, importlib
+ROOT = globals().get('ROOT') or '/content/NEW-BOT'; FAC = ROOT + '/factory'
+sys.path.insert(0, FAC)
+import mt5_judge; importlib.reload(mt5_judge)
+resultados = mt5_judge.julgar_aprovados()
+for r in resultados:
+    print(r['robo'], '->', r['veredito'])
+```
+
+## Célula 11 — Ver os vereditos
+
+```python
+#@title 11) Juiz final MT5: ver vereditos { display-mode: "form" }
+# Lê factory/aprovados/mt5_verdicts.jsonl (o mesmo arquivo que a célula 5
+# salva junto com os robôs) e imprime a tabela: robô, veredito, lucro, PF,
+# DD, operações e onde está o relatório HTML do testador.
+import os, sys, importlib
+ROOT = globals().get('ROOT') or '/content/NEW-BOT'; FAC = ROOT + '/factory'
+sys.path.insert(0, FAC)
+import mt5_judge; importlib.reload(mt5_judge)
+mt5_judge.mostrar_vereditos()
+```
+
+---
+
+### Como ler o resultado
+
+- **APROVADO_MT5** — passou em TODOS os itens do portão pré-declarado
+  (`factory/config.py`, seção MT5_*): lucro > 0, PF ≥ 1,20, DD ≤ 30%,
+  ≥ 100 operações e nenhum mês com mais de 50% do lucro. **Só esse robô
+  conta como aprovado de verdade** — e o próximo passo dele é 4–8 semanas
+  em conta demo (PACOTE_VALIDACAO_MT5.md), não conta real.
+- **REPROVADO_MT5** — reprovou em algum item do portão. Não se re-roda com
+  o `.set` "ajeitado" até passar: isso é overfitting manual.
+- **ERRO_MT5** — o teste nem aconteceu (compilação com erro, login que não
+  autenticou, relatório que não foi gerado). O motivo fica gravado no
+  veredito; corrigida a causa, ele pode ser julgado de novo.

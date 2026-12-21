@@ -1,0 +1,553 @@
+"""================================================================================
+JUIZ FINAL MT5 — a ultima etapa do funil (auditoria 2026-12-21)
+================================================================================
+A fabrica inteira (treino, validacao, custo real, qualidade, robustez, ticks,
+trava de cauda, holdout, meta) e TRIAGEM: quem passa em tudo ainda e so
+CANDIDATO. A aprovacao de verdade e este modulo: o Strategy Tester do
+MetaTrader 5, com cada tick baseado em ticks reais da HFM, ano completo,
+julgando UM robo por vez com o portao pre-declarado do PACOTE_VALIDACAO_MT5.md
+(os numeros vivem em factory/config.py, secao MT5_*).
+
+Como roda dentro do Colab (Linux), sem tela e sem ninguem clicando:
+  1) Xvfb cria uma tela virtual; o MT5 roda via Wine (script oficial de Linux
+     da MetaQuotes, mt5linux.sh), em modo /portable (a pasta de dados e a
+     propria pasta de instalacao — e isso que permite automatizar).
+  2) O prefixo do Wine fica salvo no Google Drive
+     (Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz): sessao nova restaura em
+     vez de reinstalar do zero; instalacao nova se salva de volta no fim.
+  3) O .mq5 do candidato e compilado SEM tela pelo MetaEditor em linha de
+     comando (metaeditor64.exe /compile:... /log) — 0 erros ou nem testa.
+  4) O teste roda headless: terminal64.exe /portable /config:<ini do testador>
+     com ShutdownTerminal=1; o relatorio HTML e lido de volta e vira numeros.
+  5) Veredito APROVADO_MT5 / REPROVADO_MT5 gravado em
+     factory/aprovados/mt5_verdicts.jsonl (uma linha JSON por robo) e o
+     relatorio copiado para factory/aprovados/mt5_reports/ — a celula 5 do
+     notebook salva os dois junto com os aprovados da fabrica.
+
+CREDENCIAIS: o terminal precisa do login DEMO da HFM do Felipe para baixar os
+ticks reais da HFM. Login/senha/servidor sao lidos SO de variaveis de ambiente
+ou dos Secrets do Colab: MT5_LOGIN, MT5_PASSWORD, MT5_SERVER. Nada e escrito
+no codigo, nada e impresso no log; o .ini que carrega a senha e apagado ao fim
+de cada execucao. Sem as credenciais, o modulo para e diz exatamente o que
+falta — ele NAO inventa conta.
+
+Uso no notebook: celulas em factory/mt5_cells.md (preparar / julgar / ver).
+Uso por linha de comando:  python mt5_judge.py preparar|julgar|vereditos
+================================================================================="""
+import hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
+from datetime import datetime
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path: sys.path.insert(0, HERE)
+import config as fabconfig
+
+CFG = fabconfig.default_cfg()
+
+# ------------------------------------------------------------------ caminhos
+PREFIX = os.environ.get("MT5_WINEPREFIX") or os.path.expanduser("~/.mt5")
+MT5_DIR = os.path.join(PREFIX, "drive_c", "Program Files", "MetaTrader 5")
+TERMINAL = os.path.join(MT5_DIR, "terminal64.exe")
+METAEDITOR = os.path.join(MT5_DIR, "metaeditor64.exe")
+MQL5_DIR = os.path.join(MT5_DIR, "MQL5")
+DRIVE_DIR = "/content/drive/MyDrive/Fabrica_de_Robos"          # mesmo caminho da celula 2 do notebook
+DRIVE_BACKUP = os.path.join(DRIVE_DIR, "mt5_prefix.tar.gz")
+WORK_DIR = os.path.join(tempfile.gettempdir(), "mt5_judge_work")
+APROVADOS_DIR = os.path.join(HERE, "aprovados")
+VERDICTS_LOG = os.path.join(APROVADOS_DIR, "mt5_verdicts.jsonl")
+REPORTS_DIR = os.path.join(APROVADOS_DIR, "mt5_reports")
+DISPLAY = ":99"
+SCRIPT_URLS = ["https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5linux.sh",
+               "https://download.terminal.free/cdn/web/metaquotes.software.corp/mt5/mt5linux.sh"]
+SETUP_URL = "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
+SECRETS_OBRIGATORIOS = ("MT5_LOGIN", "MT5_PASSWORD", "MT5_SERVER")
+
+
+def log(msg):
+    print("[MT5] " + str(msg), flush=True)
+
+
+def _run(cmd, timeout=600, env=None, cwd=None):
+    """roda um comando e devolve (returncode, cauda da saida) sem estourar excecao"""
+    try:
+        p = subprocess.run(cmd, timeout=timeout, cwd=cwd, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return p.returncode, p.stdout.decode("utf-8", "ignore")[-3000:]
+    except subprocess.TimeoutExpired:
+        return -9, "(tempo esgotado)"
+    except Exception as e:
+        return -1, repr(e)
+
+
+def wine_env():
+    env = dict(os.environ)
+    env.update(WINEPREFIX=PREFIX, WINEARCH="win64", WINEDEBUG="-all", DISPLAY=DISPLAY)
+    return env
+
+
+def _win_path(linux_path):
+    """caminho Linux dentro do prefixo -> caminho Windows (C:\\...)"""
+    base = os.path.join(PREFIX, "drive_c")
+    rel = os.path.relpath(linux_path, base)
+    return "C:\\" + rel.replace("/", "\\")
+
+
+def _apt(pkgs):
+    pre = [] if os.geteuid() == 0 else (["sudo"] if shutil.which("sudo") else [])
+    _run(pre + ["apt-get", "update", "-qq"], timeout=600)
+    rc, out = _run(pre + ["apt-get", "install", "-y", "-qq"] + pkgs, timeout=1800)
+    if rc != 0: log("apt-get install " + " ".join(pkgs) + " retornou " + str(rc) + ": " + out[-300:])
+
+
+# ================================================================== ambiente
+def ensure_xvfb():
+    """tela virtual: sem display o instalador/terminal do MT5 trava esperando janela"""
+    os.environ["DISPLAY"] = DISPLAY
+    if not shutil.which("Xvfb"):
+        log("instalando Xvfb (tela virtual)...")
+        _apt(["xvfb"])
+    if not os.path.exists("/tmp/.X11-unix/X" + DISPLAY[1:]):
+        subprocess.Popen(["Xvfb", DISPLAY, "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        time.sleep(3)
+    log("tela virtual ativa em " + DISPLAY)
+
+
+def terminal_ok():
+    return os.path.exists(TERMINAL) and os.path.exists(METAEDITOR)
+
+
+def restore_prefix():
+    """restaura o prefixo do Wine salvo no Drive (instalacao + login ja feitos)"""
+    if terminal_ok() or not os.path.exists(DRIVE_BACKUP): return False
+    log("restaurando o MT5 do Drive (" + DRIVE_BACKUP + ")...")
+    try:
+        with tarfile.open(DRIVE_BACKUP, "r:gz") as t: t.extractall(os.path.expanduser("~"))
+    except Exception as e:
+        log("falha ao restaurar do Drive: " + repr(e)); return False
+    ok = terminal_ok()
+    log("restauracao " + ("ok — terminal encontrado." if ok else "terminou mas o terminal nao apareceu; vou instalar do zero."))
+    return ok
+
+
+def save_prefix():
+    """salva o prefixo do Wine no Drive para a proxima sessao nao reinstalar"""
+    if not os.path.isdir("/content/drive/MyDrive"): 
+        log("Drive nao montado — prefixo nao foi salvo (monte o Drive na celula 2)."); return False
+    os.makedirs(DRIVE_DIR, exist_ok=True)
+    tmp = DRIVE_BACKUP + ".tmp"
+    log("salvando o prefixo do MT5 no Drive (pode demorar: ~1-2 GB)...")
+    try:
+        with tarfile.open(tmp, "w:gz") as t: t.add(PREFIX, arcname=os.path.basename(PREFIX))
+        os.replace(tmp, DRIVE_BACKUP)
+    except Exception as e:
+        log("falha ao salvar o prefixo: " + repr(e)); return False
+    log("prefixo salvo em " + DRIVE_BACKUP)
+    return True
+
+
+def _download(url, dest):
+    import urllib.request
+    try:
+        urllib.request.urlretrieve(url, dest); return os.path.exists(dest) and os.path.getsize(dest) > 10000
+    except Exception as e:
+        log("download falhou (" + url + "): " + repr(e)); return False
+
+
+def install_mt5():
+    """instala Wine + MT5 pelo script oficial da MetaQuotes; se o instalador
+    grafico nao concluir sem tela, cai para o mt5setup.exe em modo silencioso"""
+    env = wine_env()
+    script = "/tmp/mt5linux.sh"
+    for url in SCRIPT_URLS:
+        if _download(url, script): break
+    else:
+        raise RuntimeError("nao consegui baixar o script oficial de instalacao do MT5 (mt5linux.sh). Verifique a internet do Colab.")
+    log("rodando o script oficial da MetaQuotes (instala Wine + MT5; pode levar 10-25 min)...")
+    _run(["bash", script], timeout=1800, env=env)
+    if terminal_ok(): return True
+    log("o script oficial nao concluiu a instalacao do terminal (instalador grafico sem tela). Tentando o instalador silencioso...")
+    if not shutil.which("wine"): _apt(["wine64", "wine"])
+    setup = "/tmp/mt5setup.exe"
+    if not _download(SETUP_URL, setup): raise RuntimeError("nao consegui baixar o mt5setup.exe.")
+    _run(["wine", setup, "/auto"], timeout=1200, env=env)
+    if terminal_ok(): return True
+    raise RuntimeError("o MT5 nao foi instalado: terminal64.exe nao apareceu em " + MT5_DIR +
+                       ". Rode a celula de preparacao de novo; se persistir, instale uma vez com tela (Xvfb + VNC) e salve o prefixo no Drive.")
+
+
+def prepare_environment():
+    """idempotente: tela virtual -> restaura do Drive OU instala -> salva no Drive"""
+    ensure_xvfb()
+    if terminal_ok():
+        log("MT5 ja instalado neste runtime — nada a preparar.")
+        return True
+    if not restore_prefix():
+        install_mt5()
+        save_prefix()
+    log("ambiente pronto: " + TERMINAL)
+    return True
+
+
+# ================================================================== credenciais
+class CredenciaisAusentes(Exception):
+    pass
+
+
+def _secret(nome):
+    v = os.environ.get(nome)
+    if v: return v
+    try:
+        from google.colab import userdata
+        v = userdata.get(nome)
+        return v or None
+    except Exception:
+        return None
+
+
+def get_credentials():
+    """le MT5_LOGIN / MT5_PASSWORD / MT5_SERVER de env ou Secrets — nunca imprime os valores"""
+    sec = {n: _secret(n) for n in SECRETS_OBRIGATORIOS}
+    faltando = [n for n, v in sec.items() if not v]
+    if faltando:
+        raise CredenciaisAusentes(
+            "FALTAM CREDENCIAIS DA CONTA DEMO HFM — o juiz nao roda sem elas.\n"
+            "Crie nos Secrets do Colab (icone de chave a esquerda do notebook) OU como variaveis de ambiente:\n"
+            "  MT5_LOGIN    = numero da conta DEMO HFM\n"
+            "  MT5_PASSWORD = senha dessa conta\n"
+            "  MT5_SERVER   = servidor da conta (ex.: o nome que aparece no seu MT5, tipo HFM-Demo)\n"
+            "Faltando: " + ", ".join(faltando) + ". Nada foi inventado nem adivinhado — sao os dados da SUA conta demo.")
+    return sec
+
+
+def warmup_login(sec):
+    """abre o terminal uma vez com a conta demo para autenticar e baixar o
+    historico do servidor; melhor esforco — o teste em si tambem sincroniza.
+    O .ini com a senha e apagado no fim, aconteca o que acontecer."""
+    ini = os.path.join(MT5_DIR, "judge_login.ini")
+    with open(ini, "w", encoding="utf-8") as f:
+        f.write("[StartUp]\nLogin=" + str(sec["MT5_LOGIN"]) + "\nPassword=" + str(sec["MT5_PASSWORD"]) +
+                "\nServer=" + str(sec["MT5_SERVER"]) + "\nSymbol=" + str(CFG["mt5_symbol"]) + "\nPeriod=" + str(CFG["mt5_timeframe"]) + "\n")
+    try:
+        log("abrindo o terminal para autenticar na conta demo e sincronizar o historico (ate ~3 min)...")
+        p = subprocess.Popen(["wine", TERMINAL, "/portable", "/config:judge_login.ini"],
+                             cwd=MT5_DIR, env=wine_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(36):
+            time.sleep(5)
+            if p.poll() is not None: break
+    except Exception as e:
+        log("warmup de login nao concluiu (" + repr(e) + ") — seguindo para o teste, que tambem sincroniza.")
+    finally:
+        _kill_wine()
+        try: os.remove(ini)
+        except OSError: pass
+
+
+def _kill_wine():
+    _run(["wineserver", "-k"], timeout=60, env=wine_env())
+    time.sleep(2)
+
+
+# ================================================================== candidato
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""): h.update(bloco)
+    return h.hexdigest()
+
+
+def stage_zip(zip_path):
+    """extrai o zip do robo aprovado (ea_zip da fabrica) e devolve os arquivos.
+    Estrutura esperada do zip: Experts/Fab_<rid>.mq5, Include/*.mqh,
+    Fab_<rid>.set (UTF-16) e Fab_<rid>_utf8.set, <nome>.json, RELATORIO.txt"""
+    dest = os.path.join(WORK_DIR, "zip_" + _sha256(zip_path)[:12])
+    if os.path.isdir(dest): shutil.rmtree(dest)
+    os.makedirs(dest)
+    with zipfile.ZipFile(zip_path) as z: z.extractall(dest)
+    mq5 = None; conj = None; includes = []
+    for raiz, _dirs, arqs in os.walk(dest):
+        for a in arqs:
+            p = os.path.join(raiz, a)
+            if a.endswith(".mq5"): mq5 = p
+            elif a.endswith(".mqh"): includes.append(p)
+            elif a.endswith(".set") and not a.endswith("_utf8.set"): conj = p
+    if not mq5: raise RuntimeError("zip sem .mq5: " + zip_path)
+    if not conj: raise RuntimeError("zip sem .set: " + zip_path)
+    nome = os.path.splitext(os.path.basename(mq5))[0]
+    return dict(nome=nome, mq5=mq5, set=conj, includes=includes, origem=zip_path)
+
+
+def stage_to_terminal(cand):
+    """copia EA + Includes + .set para dentro do MT5 (modo /portable: a pasta
+    de dados e a propria instalacao) e devolve o nome do EA"""
+    os.makedirs(os.path.join(MQL5_DIR, "Experts"), exist_ok=True)
+    os.makedirs(os.path.join(MQL5_DIR, "Include"), exist_ok=True)
+    os.makedirs(os.path.join(MQL5_DIR, "Profiles", "Tester"), exist_ok=True)
+    shutil.copy(cand["mq5"], os.path.join(MQL5_DIR, "Experts", cand["nome"] + ".mq5"))
+    for inc in cand["includes"]:
+        shutil.copy(inc, os.path.join(MQL5_DIR, "Include", os.path.basename(inc)))
+    shutil.copy(cand["set"], os.path.join(MQL5_DIR, "Profiles", "Tester", cand["nome"] + ".set"))
+    return cand["nome"]
+
+
+def compile_ea(nome):
+    """compila SEM tela pelo MetaEditor em linha de comando. Exige 0 erros."""
+    alvo = os.path.join(MQL5_DIR, "Experts", nome + ".mq5")
+    ex5 = os.path.join(MQL5_DIR, "Experts", nome + ".ex5")
+    logf = os.path.join(WORK_DIR, nome + "_compile.log")
+    if os.path.exists(ex5): os.remove(ex5)
+    if os.path.exists(logf): os.remove(logf)
+    if not os.path.exists(METAEDITOR):
+        raise RuntimeError("metaeditor64.exe nao encontrado em " + MT5_DIR + " — a compilacao headless exige o MetaEditor da instalacao.")
+    rc, _out = _run(["wine", METAEDITOR, "/compile:" + _win_path(alvo), "/log:" + _win_path(logf)],
+                    timeout=300, env=wine_env(), cwd=MT5_DIR)
+    texto = ""
+    if os.path.exists(logf):
+        bruto = open(logf, "rb").read()
+        for enc in ("utf-16", "utf-8"):
+            try: texto = bruto.decode(enc); break
+            except Exception: continue
+    m = re.search(r"(\d+)\s+errors?,\s*(\d+)\s+warnings?", texto)
+    erros = int(m.group(1)) if m else None
+    if erros is None:
+        raise RuntimeError("o MetaEditor nao produziu o resumo de compilacao de " + nome + " (rc=" + str(rc) + "). Fim do log: " + texto[-400:])
+    if erros > 0 or not os.path.exists(ex5):
+        raise RuntimeError("compilacao de " + nome + " com " + str(erros) + " erro(s) — o robo volta para a fabrica, nao se conserta na mao. Log: " + texto[-600:])
+    log("compilado: " + nome + ".ex5 (0 erros" + (", " + m.group(2) + " warnings)" if m else ")"))
+    return True
+
+
+# ================================================================== o teste
+def write_tester_ini(nome, sec):
+    """o .ini do Strategy Tester: XAUUSD M5, cada tick baseado em ticks reais
+    (Model=4), ano completo da config, deposito/alavancagem da config,
+    otimizacao desligada, relatorio em arquivo e terminal se desligando no fim.
+    A senha vai SO neste arquivo temporario, apagado depois do teste."""
+    rel = nome + "_report"
+    ini = os.path.join(MT5_DIR, "judge_tester.ini")
+    linhas = ["[Tester]",
+              "Expert=" + nome + ".ex5",
+              "ExpertParameters=" + nome + ".set",
+              "Symbol=" + str(CFG["mt5_symbol"]),
+              "Period=" + str(CFG["mt5_timeframe"]),
+              "Model=4",
+              "FromDate=" + str(CFG["mt5_from"]),
+              "ToDate=" + str(CFG["mt5_to"]),
+              "ForwardMode=0",
+              "Deposit=" + str(int(float(CFG["mt5_deposit"]))),
+              "Currency=" + str(CFG["mt5_currency"]),
+              "Leverage=" + str(CFG["mt5_leverage"]),
+              "ExecutionMode=0",
+              "Optimization=0",
+              "Report=" + rel,
+              "ReplaceReport=1",
+              "ShutdownTerminal=1",
+              "Login=" + str(sec["MT5_LOGIN"]),
+              "Password=" + str(sec["MT5_PASSWORD"]),
+              "Server=" + str(sec["MT5_SERVER"]),
+              ""]
+    with open(ini, "w", encoding="utf-8") as f: f.write("\n".join(linhas))
+    return ini, rel
+
+
+def run_tester(nome, sec):
+    """roda o teste headless e devolve o caminho do relatorio HTML ja copiado
+    para factory/aprovados/mt5_reports/"""
+    ini, rel = write_tester_ini(nome, sec)
+    try:
+        for ext in (".htm", ".html"):
+            antigo = os.path.join(MT5_DIR, rel + ext)
+            if os.path.exists(antigo): os.remove(antigo)
+        log("rodando o teste-juiz de " + nome + " (" + str(CFG["mt5_from"]) + " a " + str(CFG["mt5_to"]) +
+            ", cada tick baseado em ticks reais; pode levar muitos minutos)...")
+        rc, _out = _run(["wine", TERMINAL, "/portable", "/config:judge_tester.ini"],
+                        timeout=int(fabconfig.MT5_TEST_TIMEOUT_MIN) * 60, env=wine_env(), cwd=MT5_DIR)
+        _kill_wine()
+        for ext in (".htm", ".html"):
+            achado = os.path.join(MT5_DIR, rel + ext)
+            if os.path.exists(achado):
+                os.makedirs(REPORTS_DIR, exist_ok=True)
+                destino = os.path.join(REPORTS_DIR, rel + ext)
+                shutil.copy(achado, destino)
+                log("relatorio do testador: " + destino)
+                return destino
+        raise RuntimeError("o testador terminou (rc=" + str(rc) + ") sem gerar o relatorio " + rel +
+                           ".htm — causas provaveis: login nao autenticou, simbolo " + str(CFG["mt5_symbol"]) +
+                           " nao existe nesse servidor, ou nao ha ticks reais baixados para o periodo.")
+    finally:
+        try: os.remove(ini)          # o .ini carrega a senha: nunca fica no disco
+        except OSError: pass
+
+
+# ================================================================== relatorio e portao
+def _num(txt):
+    """'1 234.56' / '1.234,56' / '-42.5' -> float"""
+    if txt is None: return None
+    t = str(txt).replace(" ", "").replace("\xa0", "").replace("−", "-").strip()
+    if not t: return None
+    if "," in t and "." in t: t = t.replace(",", "")
+    elif "," in t: t = t.replace(",", ".")
+    try: return float(t)
+    except ValueError: return None
+
+
+def parse_report(path):
+    """le o HTML do Strategy Tester e extrai as metricas do portao + o lucro
+    por mes (das operacoes fechadas, para a concentracao mensal)"""
+    bruto = open(path, "rb").read()
+    if bruto[:2] in (b"\xff\xfe", b"\xfe\xff"): html = bruto.decode("utf-16", "ignore")
+    else:
+        try: html = bruto.decode("utf-8")
+        except Exception: html = bruto.decode("utf-16", "ignore")
+    texto = re.sub(r"<[^>]+>", " ", html)
+    texto = re.sub(r"\s+", " ", texto)
+
+    def depois(rotulo, padrao):
+        m = re.search(re.escape(rotulo) + r"\s*:?\s*" + padrao, texto)
+        return m.group(1) if m else None
+
+    lucro = _num(depois("Total Net Profit", r"(-?[\d\s\xa0.,]+)"))
+    pf = _num(depois("Profit Factor", r"([\d\s\xa0.,]+)"))
+    trades = depois("Total Trades", r"(\d+)")
+    dd_txt = depois("Equity Drawdown Maximal", r"[^()]*\(\s*([\d\s\xa0.,]+)\s*%")
+    dd_pct = _num(dd_txt)
+    if dd_pct is None:  # alguns relatorios trazem "Relative Drawdown" no lugar
+        dd_pct = _num(depois("Equity Drawdown Relative", r"[\d\s\xa0.,]+\s*%\s*\(\s*(-?[\d\s\xa0.,]+)"))
+
+    por_mes = {}
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, flags=re.S | re.I):
+        cel = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).strip()
+               for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, flags=re.S | re.I)]
+        if len(cel) < 11: continue
+        if not re.match(r"\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}", cel[0]): continue
+        if not cel[4].lower().startswith("out"): continue          # so fechamentos contam lucro
+        ganho = _num(cel[9])
+        if ganho is None: continue
+        mes = cel[0][:7]
+        por_mes[mes] = por_mes.get(mes, 0.0) + ganho
+    maior_mes_pct = None
+    if por_mes and lucro and lucro > 0:
+        maior_mes_pct = max(por_mes.values()) / lucro * 100.0
+    return dict(lucro=lucro, pf=pf, dd_pct=dd_pct,
+                trades=int(trades) if trades else None,
+                maior_mes_pct=maior_mes_pct,
+                por_mes={k: round(v, 2) for k, v in sorted(por_mes.items())})
+
+
+def apply_gate(m):
+    """o portao pre-declarado do PACOTE_VALIDACAO_MT5.md — TODOS os itens.
+    Mexeu na regua depois de ver o resultado = teste invalido."""
+    itens = {}
+    itens["lucro_positivo"] = (m["lucro"] is not None and m["lucro"] > float(CFG["mt5_gate_profit_min"]),
+                               "lucro " + str(m["lucro"]) + " (exige > " + str(CFG["mt5_gate_profit_min"]) + ")")
+    itens["pf"] = (m["pf"] is not None and m["pf"] >= float(CFG["mt5_gate_pf_min"]),
+                   "PF " + str(m["pf"]) + " (exige >= " + str(CFG["mt5_gate_pf_min"]) + ")")
+    itens["dd"] = (m["dd_pct"] is not None and m["dd_pct"] <= float(CFG["mt5_gate_dd_max_pct"]),
+                   "DD " + str(m["dd_pct"]) + "% (exige <= " + str(CFG["mt5_gate_dd_max_pct"]) + "%)")
+    itens["trades"] = (m["trades"] is not None and m["trades"] >= int(CFG["mt5_gate_trades_min"]),
+                       str(m["trades"]) + " operacoes (exige >= " + str(CFG["mt5_gate_trades_min"]) + ")")
+    itens["concentracao_mensal"] = (m["maior_mes_pct"] is not None and m["maior_mes_pct"] <= float(CFG["mt5_gate_month_max_pct"]),
+                                    "maior mes " + (("%.1f%%" % m["maior_mes_pct"]) if m["maior_mes_pct"] is not None else "nao medido") +
+                                    " do lucro (exige <= " + str(CFG["mt5_gate_month_max_pct"]) + "%)")
+    aprov = all(ok for ok, _d in itens.values())
+    return aprov, {k: {"passou": bool(ok), "detalhe": d} for k, (ok, d) in itens.items()}
+
+
+def _append_verdict(rec):
+    os.makedirs(APROVADOS_DIR, exist_ok=True)
+    with open(VERDICTS_LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def _already_judged():
+    feitos = {}
+    if os.path.exists(VERDICTS_LOG):
+        for linha in open(VERDICTS_LOG, encoding="utf-8"):
+            try: r = json.loads(linha)
+            except Exception: continue
+            if r.get("veredito") in ("APROVADO_MT5", "REPROVADO_MT5") and r.get("sha256"):
+                feitos[r["sha256"]] = r["veredito"]
+    return feitos
+
+
+# ================================================================== julgamento
+def judge_candidate(cand, sec):
+    """julga UM candidato ja preparado (dict de stage_zip) e grava o veredito"""
+    nome = cand["nome"]
+    rec = dict(ts=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), robo=nome,
+               origem=cand.get("origem"), sha256=_sha256(cand["origem"]) if cand.get("origem") else None,
+               simbolo=CFG["mt5_symbol"], timeframe=CFG["mt5_timeframe"],
+               periodo=str(CFG["mt5_from"]) + " a " + str(CFG["mt5_to"]),
+               deposito=CFG["mt5_deposit"], alavancagem=CFG["mt5_leverage"],
+               cobertura_ticks="nao medida automaticamente — confira a cobertura no Diario do testador (PACOTE_VALIDACAO_MT5.md, passo 3)")
+    try:
+        stage_to_terminal(cand)
+        compile_ea(nome)
+        relatorio = run_tester(nome, sec)
+        m = parse_report(relatorio)
+        aprov, itens = apply_gate(m)
+        rec.update(metricas=m, portao=itens, relatorio=relatorio,
+                   veredito="APROVADO_MT5" if aprov else "REPROVADO_MT5")
+        log(nome + ": " + rec["veredito"] + " — lucro " + str(m["lucro"]) + ", PF " + str(m["pf"]) +
+            ", DD " + str(m["dd_pct"]) + "%, trades " + str(m["trades"]) +
+            ", maior mes " + (("%.1f%%" % m["maior_mes_pct"]) if m["maior_mes_pct"] is not None else "n/d"))
+    except Exception as e:
+        rec.update(veredito="ERRO_MT5", erro=str(e))
+        log(nome + ": ERRO_MT5 — " + str(e))
+    _append_verdict(rec)
+    return rec
+
+
+def judge_zip(zip_path, sec=None):
+    sec = sec or get_credentials()
+    return judge_candidate(stage_zip(zip_path), sec)
+
+
+def judge_approved():
+    """julga todos os aprovados da fabrica (a penultima etapa do funil) que
+    ainda nao tem veredito do MT5. E a funcao que a celula do juiz chama."""
+    prepare_environment()
+    try:
+        sec = get_credentials()
+    except CredenciaisAusentes as e:
+        print(str(e)); return []
+    warmup_login(sec)
+    feitos = _already_judged()
+    zips = sorted(f for f in os.listdir(APROVADOS_DIR) if f.endswith(".zip")) if os.path.isdir(APROVADOS_DIR) else []
+    if not zips:
+        log("nenhum robo aprovado pela fabrica aguardando o juiz (pasta factory/aprovados sem .zip).")
+        return []
+    resultados = []
+    for z in zips:
+        caminho = os.path.join(APROVADOS_DIR, z)
+        sha = _sha256(caminho)
+        if sha in feitos:
+            log(z + ": ja julgado (" + feitos[sha] + ") — pulando. Quem ja foi julgado nao e re-julgado com a mesma regua.")
+            continue
+        log("julgando " + z + " ...")
+        resultados.append(judge_candidate(stage_zip(caminho), sec))
+    save_prefix()          # guarda tambem o estado logado/historico baixado para a proxima sessao
+    return resultados
+
+
+def show_verdicts():
+    """imprime a tabela de vereditos do MT5 ja gravados"""
+    if not os.path.exists(VERDICTS_LOG):
+        print("nenhum veredito do MT5 ainda — rode a celula do juiz."); return []
+    recs = [json.loads(l) for l in open(VERDICTS_LOG, encoding="utf-8") if l.strip()]
+    for r in recs:
+        m = r.get("metricas") or {}
+        print(f"{r.get('ts')}  {r.get('robo'):>10}  {r.get('veredito'):<13}  lucro={m.get('lucro')}  PF={m.get('pf')}  DD={m.get('dd_pct')}%  trades={m.get('trades')}  relatorio={r.get('relatorio') or r.get('erro', '')}")
+    return recs
+
+
+# aliases no estilo das celulas do notebook
+preparar = prepare_environment
+julgar_aprovados = judge_approved
+mostrar_vereditos = show_verdicts
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "vereditos"
+    if cmd == "preparar": prepare_environment()
+    elif cmd == "julgar": judge_approved()
+    elif cmd == "vereditos": show_verdicts()
+    else: print("uso: python mt5_judge.py preparar|julgar|vereditos")
