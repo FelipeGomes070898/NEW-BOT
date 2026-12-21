@@ -57,7 +57,7 @@ Novidades da auditoria de 2026-12-21, já no motor:
 - Confirmação em ticks reais (16/11 a 10/12/2026).
 - Correlação entre robôs: não salva quem repete a curva diária (correlação acima de 0,85) de um robô salvo melhor.
 
-Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e conciliação operação a operação com o Strategy Tester.
+Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e automatizar a conciliação operação a operação Python × MT5 (hoje ela é manual, pelo pacote de validação). O teste do Strategy Tester em si já está integrado como etapa final do funil (seção "Juiz final" abaixo).
 
 ## Baixar robôs pelo painel
 
@@ -70,8 +70,17 @@ Meta US$ 30/dia, banca US$ 1.000, pelo menos 70% dos meses positivos e mínimo d
 
 ## Funil atual (ordem, do mais barato ao mais caro)
 
-Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → **Trava de cauda** (só grade/martingale: pior cesta e pior flutuante limitados, no lote escolhido) → Holdout → Meta.
+Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → **Trava de cauda** (só grade/martingale: pior cesta e pior flutuante limitados, no lote escolhido) → Holdout → Meta → **MT5 (juiz final, dentro do Colab)**.
 Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantados porque são baratos e reprovam quase tudo; isso deixou a busca cerca de 6 vezes mais rápida (medido em 2 núcleos).
+
+## Juiz final: MT5 dentro do Colab (`factory/mt5_judge.py`)
+
+Tudo acima é **triagem**. Quem passa no funil inteiro ainda é só candidato: a **aprovação de verdade** é o Strategy Tester do MetaTrader 5 — XAUUSD M5, cada tick baseado em ticks reais da HFM, ano completo (2026), depósito US$ 1.000, alavancagem 1:100, otimização desligada — rodando dentro do próprio Colab (MT5 via Wine, tela virtual Xvfb, tudo por linha de comando, sem ninguém clicar).
+
+- **Portão pré-declarado** (em `factory/config.py`, seção `MT5_*`): lucro > 0, PF ≥ 1,20, DD de equity ≤ 30%, ≥ 100 operações e nenhum mês com mais de 50% do lucro total. Mexeu na régua depois de ver o resultado = teste inválido.
+- **Vereditos** `APROVADO_MT5` / `REPROVADO_MT5` (e `ERRO_MT5` quando o teste nem acontece) ficam gravados em `factory/aprovados/mt5_verdicts.jsonl`, com as métricas e o relatório HTML do testador em `factory/aprovados/mt5_reports/` — a célula 5 salva os dois junto com os robôs. Quem já foi julgado não é julgado de novo.
+- **Só robô `APROVADO_MT5` conta como aprovado.** E mesmo ele ainda passa por 4–8 semanas em conta demo antes de qualquer conversa sobre conta real (ver `PACOTE_VALIDACAO_MT5.md` na auditoria).
+- **Como usar:** cole as células de `factory/mt5_cells.md` no fim do notebook (9 = preparar o MT5, 10 = julgar os aprovados, 11 = ver vereditos). A célula 10 precisa dos Secrets do Colab `MT5_LOGIN`, `MT5_PASSWORD` e `MT5_SERVER` da conta **demo** HFM (é o login que baixa os ticks reais da HFM; sem eles o juiz para e diz o que falta). O prefixo do Wine fica salvo no Drive (`Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz`) para não reinstalar a cada sessão.
 
 ## Aprimorar meu robô (painel → botão azul "🔧 Aprimorar meu robô")
 Envie o EA (.mq5) e o .set. `factory/meurobo_core.py` emula o EA em velas M5 do HFM (Numba); `factory/meurobo.py` busca parâmetros melhores (evolução) e valida no funil
