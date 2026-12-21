@@ -1,50 +1,60 @@
-# Instala o MetaTrader 5 da HFM no Colab (Linux) via Wine.
-# Fonte oficial: pagina da HFM -> download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe
+# Instala o MetaTrader 5 no Colab (Linux) com Wine 11.6 (build Kron4ek amd64-wow64)
+# + instalador oficial da MetaQuotes (mt5setup.exe).
+# Por que: o Wine 9/10 do apt dispara o anti-depurador do MT5 (NtRaiseHardError 0x50000018).
+# Um relato publico (mql5.com/en/blogs/post/782401) funcionou com o Wine 11.6 wow64.
 # Nao digita senha: o login da conta demo e feito pelo usuario.
-import os, subprocess, sys
+import hashlib, os, subprocess, time
 
-URL = "https://download.terminal.free/cdn/web/12018/mt5/hfmarketsglobal5setup.exe"
-DIR = "/content/mt5"
-EXE = DIR + "/hfmarketsglobal5setup.exe"
-PFX = DIR + "/wineprefix"
-LOG = "/content/instalar_mt5.log"
+WINE_URL = "https://github.com/Kron4ek/Wine-Builds/releases/download/11.6/wine-11.6-amd64-wow64.tar.xz"
+WINE_SHA = "045549657b513c2fb191734b0434c81000b36ba4d482d1688bf99f80a8ee07a5"
+MT5_URL = "https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe"
+DIR = "/content/mt5new"
+TAR = DIR + "/wine.tar.xz"
+WINE = DIR + "/wine/bin/wine"
+PFX = DIR + "/prefix"
+EXE = DIR + "/mt5setup.exe"
 
 
-def sh(cmd, env=None, timeout=1800):
+def sh(cmd, env=None, timeout=900):
+    e = dict(os.environ)
+    if env:
+        e.update(env)
     try:
-        return _sh(cmd, env, timeout)
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=e, timeout=timeout)
+        print(f"$ {cmd}\n{(r.stdout + r.stderr)[-800:]}", flush=True)
+        return r.returncode
     except subprocess.TimeoutExpired:
         print(f"$ {cmd}\nTEMPO ESGOTADO ({timeout}s)", flush=True)
         return -9
 
 
-def _sh(cmd, env=None, timeout=1800):
-    e = dict(os.environ)
-    if env:
-        e.update(env)
-    r = subprocess.run(cmd, shell=True, capture_output=True, text=True, env=e, timeout=timeout)
-    out = (r.stdout + r.stderr)[-1500:]
-    print(f"$ {cmd}\n{out}", flush=True)
-    return r.returncode
-
-
 os.makedirs(DIR, exist_ok=True)
-print("1/4 instalando wine e xvfb (apt)...", flush=True)
-if sh("which wine64 || which wine") != 0:
-    sh("dpkg --add-architecture i386; apt-get update -qq")
-    sh("DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wine wine64 xvfb cabextract")
+print("1/5 instalando xvfb...", flush=True)
+sh("apt-get install -y -qq xvfb")
 
-print("2/4 baixando instalador oficial da HFM...", flush=True)
-if not (os.path.exists(EXE) and os.path.getsize(EXE) > 1_000_000):
-    sh(f"wget -q -O {EXE} '{URL}'")
-print("tamanho:", os.path.getsize(EXE) if os.path.exists(EXE) else 0, "bytes", flush=True)
+print("2/5 baixando Wine 11.6 (~86 MB) e conferindo SHA256...", flush=True)
+if not os.path.exists(TAR):
+    sh(f"wget -q -O {TAR} '{WINE_URL}'")
+h = hashlib.sha256(open(TAR, "rb").read()).hexdigest() if os.path.exists(TAR) else ""
+print("sha256 ok" if h == WINE_SHA else f"SHA256 DIFERENTE: {h} - parando", flush=True)
+if h != WINE_SHA:
+    raise SystemExit(1)
+if not os.path.exists(WINE):
+    os.makedirs(DIR + "/wine", exist_ok=True)
+    sh(f"tar -xf {TAR} -C {DIR}/wine --strip-components=1")
 
-print("3/4 rodando instalador (silencioso, dentro do wine)...", flush=True)
-env = {"WINEPREFIX": PFX, "WINEARCH": "win64", "DISPLAY": ":99", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml=d"}
+print("3/5 baixando mt5setup.exe oficial da MetaQuotes...", flush=True)
+if not (os.path.exists(EXE) and os.path.getsize(EXE) > 500_000):
+    sh(f"wget -q -O {EXE} '{MT5_URL}'")
+print("tamanho mt5setup:", os.path.getsize(EXE) if os.path.exists(EXE) else 0, flush=True)
+
+env = {"WINEPREFIX": PFX, "DISPLAY": ":99", "WINEDEBUG": "-all", "WINEDLLOVERRIDES": "mscoree,mshtml=d"}
 subprocess.Popen("Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1", shell=True, start_new_session=True)
-sh("timeout 240 wineboot -u", env=env, timeout=300)
-sh(f"wine {EXE} /auto", env=env, timeout=1500)
+time.sleep(2)
+print("4/5 criando prefixo novo e rodando o instalador...", flush=True)
+sh(f"timeout 300 {WINE} wineboot --init", env=env, timeout=320)
+sh(f"timeout 600 {WINE} {EXE} /auto", env=env, timeout=620)
 
-print("4/4 procurando terminal64.exe...", flush=True)
-sh(f"find {PFX} -iname terminal64.exe | head", env=env)
-print("pronto. Login da conta demo HFM: o usuario faz (nao automatizo senha).", flush=True)
+print("5/5 procurando terminal64.exe...", flush=True)
+sh(f"find {PFX} -iname terminal64.exe | head -3")
+print("fim. Login da conta demo: o usuario faz (nao automatizo senha).", flush=True)
