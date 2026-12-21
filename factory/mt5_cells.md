@@ -22,8 +22,9 @@ Sem esses 3 Secrets a célula 10 para e diz o que falta. Nada é inventado.
 
 ```python
 #@title 9) Juiz final MT5: preparar o MetaTrader (Wine, sem tela) { display-mode: "form" }
-# Instala/restaura o MT5 dentro do Colab: tela virtual (Xvfb) + Wine + script
-# oficial da MetaQuotes. O prefixo fica salvo no Drive
+# Instala/restaura o MT5 dentro do Colab: tela virtual (Xvfb) + Wine. Reusa o
+# factory/instalar_mt5.py do repo (Wine 11.6 wow64 + mt5setup oficial — o
+# Wine do apt dispara o anti-depurador do MT5). O prefixo fica salvo no Drive
 # (Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz) — nas próximas sessões ele
 # restaura em vez de instalar do zero. Rode UMA vez por sessão, antes da 10.
 import os, sys, importlib

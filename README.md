@@ -75,7 +75,7 @@ Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantado
 
 ## Juiz final: MT5 dentro do Colab (`factory/mt5_judge.py`)
 
-Tudo acima é **triagem**. Quem passa no funil inteiro ainda é só candidato: a **aprovação de verdade** é o Strategy Tester do MetaTrader 5 — XAUUSD M5, cada tick baseado em ticks reais da HFM, ano completo (2026), depósito US$ 1.000, alavancagem 1:100, otimização desligada — rodando dentro do próprio Colab (MT5 via Wine, tela virtual Xvfb, tudo por linha de comando, sem ninguém clicar).
+Tudo acima é **triagem**. Quem passa no funil inteiro ainda é só candidato: a **aprovação de verdade** é o Strategy Tester do MetaTrader 5 — XAUUSD M5, cada tick baseado em ticks reais da HFM, ano completo (2026), depósito US$ 1.000, alavancagem 1:100, otimização desligada — rodando dentro do próprio Colab (MT5 via Wine, tela virtual Xvfb, tudo por linha de comando, sem ninguém clicar). A instalação reusa o `factory/instalar_mt5.py` (Wine 11.6 wow64 Kron4ek com SHA256 conferido + `mt5setup.exe` oficial; o Wine do apt dispara o anti-depurador do MT5).
 
 - **Portão pré-declarado** (em `factory/config.py`, seção `MT5_*`): lucro > 0, PF ≥ 1,20, DD de equity ≤ 30%, ≥ 100 operações e nenhum mês com mais de 50% do lucro total. Mexeu na régua depois de ver o resultado = teste inválido.
 - **Vereditos** `APROVADO_MT5` / `REPROVADO_MT5` (e `ERRO_MT5` quando o teste nem acontece) ficam gravados em `factory/aprovados/mt5_verdicts.jsonl`, com as métricas e o relatório HTML do testador em `factory/aprovados/mt5_reports/` — a célula 5 salva os dois junto com os robôs. Quem já foi julgado não é julgado de novo.

@@ -9,9 +9,14 @@ julgando UM robo por vez com o portao pre-declarado do PACOTE_VALIDACAO_MT5.md
 (os numeros vivem em factory/config.py, secao MT5_*).
 
 Como roda dentro do Colab (Linux), sem tela e sem ninguem clicando:
-  1) Xvfb cria uma tela virtual; o MT5 roda via Wine (script oficial de Linux
-     da MetaQuotes, mt5linux.sh), em modo /portable (a pasta de dados e a
-     propria pasta de instalacao — e isso que permite automatizar).
+  1) Xvfb cria uma tela virtual; o MT5 roda via Wine, em modo /portable (a
+     pasta de dados e a propria pasta de instalacao — e isso que permite
+     automatizar). A instalacao REUSA o factory/instalar_mt5.py do repo
+     (Wine 11.6 wow64 Kron4ek com SHA256 conferido + mt5setup.exe oficial):
+     o Wine 9/10 do apt dispara o anti-depurador do MT5
+     (NtRaiseHardError 0x50000018) — achado registrado naquele script.
+     Sem ele, cai para o script oficial de Linux da MetaQuotes
+     (mt5linux.sh) e, por ultimo, para o instalador silencioso.
   2) O prefixo do Wine fica salvo no Google Drive
      (Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz): sessao nova restaura em
      vez de reinstalar do zero; instalacao nova se salva de volta no fim.
@@ -44,11 +49,44 @@ import config as fabconfig
 CFG = fabconfig.default_cfg()
 
 # ------------------------------------------------------------------ caminhos
-PREFIX = os.environ.get("MT5_WINEPREFIX") or os.path.expanduser("~/.mt5")
-MT5_DIR = os.path.join(PREFIX, "drive_c", "Program Files", "MetaTrader 5")
-TERMINAL = os.path.join(MT5_DIR, "terminal64.exe")
-METAEDITOR = os.path.join(MT5_DIR, "metaeditor64.exe")
-MQL5_DIR = os.path.join(MT5_DIR, "MQL5")
+# Dois lugares possiveis para o prefixo: o do instalar_mt5.py do repo
+# (/content/mt5new/prefix, Wine 11.6 wow64) e o padrao do script oficial da
+# MetaQuotes (~/.mt5). _resolve_prefix() adota o que ja tiver o terminal.
+ALT_BASE = "/content/mt5new"
+ALT_PREFIX = os.path.join(ALT_BASE, "prefix")
+ALT_WINE_DIR = os.path.join(ALT_BASE, "wine", "bin")
+DEFAULT_PREFIX = os.environ.get("MT5_WINEPREFIX") or os.path.expanduser("~/.mt5")
+PREFIX = DEFAULT_PREFIX
+MT5_DIR = TERMINAL = METAEDITOR = MQL5_DIR = None
+
+
+def _set_prefix(p):
+    global PREFIX, MT5_DIR, TERMINAL, METAEDITOR, MQL5_DIR
+    PREFIX = p
+    MT5_DIR = os.path.join(p, "drive_c", "Program Files", "MetaTrader 5")
+    TERMINAL = os.path.join(MT5_DIR, "terminal64.exe")
+    METAEDITOR = os.path.join(MT5_DIR, "metaeditor64.exe")
+    MQL5_DIR = os.path.join(MT5_DIR, "MQL5")
+
+
+def _prefix_has_terminal(p):
+    return os.path.exists(os.path.join(p, "drive_c", "Program Files", "MetaTrader 5", "terminal64.exe"))
+
+
+def _resolve_prefix():
+    if os.environ.get("MT5_WINEPREFIX"): return
+    if _prefix_has_terminal(ALT_PREFIX) and not _prefix_has_terminal(PREFIX):
+        _set_prefix(ALT_PREFIX)
+        log("usando o MT5 instalado pelo instalar_mt5.py (" + ALT_PREFIX + ").")
+
+
+def _wine_exe(nome):
+    """wine/wineserver do build Kron4ek (instalar_mt5.py) se ele existir"""
+    cand = os.path.join(ALT_WINE_DIR, nome)
+    return cand if os.path.exists(cand) else nome
+
+
+_set_prefix(DEFAULT_PREFIX)
 DRIVE_DIR = "/content/drive/MyDrive/Fabrica_de_Robos"          # mesmo caminho da celula 2 do notebook
 DRIVE_BACKUP = os.path.join(DRIVE_DIR, "mt5_prefix.tar.gz")
 WORK_DIR = os.path.join(tempfile.gettempdir(), "mt5_judge_work")
@@ -121,7 +159,7 @@ def restore_prefix():
     if terminal_ok() or not os.path.exists(DRIVE_BACKUP): return False
     log("restaurando o MT5 do Drive (" + DRIVE_BACKUP + ")...")
     try:
-        with tarfile.open(DRIVE_BACKUP, "r:gz") as t: t.extractall(os.path.expanduser("~"))
+        with tarfile.open(DRIVE_BACKUP, "r:gz") as t: t.extractall(os.path.dirname(PREFIX))
     except Exception as e:
         log("falha ao restaurar do Drive: " + repr(e)); return False
     ok = terminal_ok()
@@ -154,8 +192,18 @@ def _download(url, dest):
 
 
 def install_mt5():
-    """instala Wine + MT5 pelo script oficial da MetaQuotes; se o instalador
-    grafico nao concluir sem tela, cai para o mt5setup.exe em modo silencioso"""
+    """ordem de tentativa: (0) o instalar_mt5.py do repo — Wine 11.6 wow64
+    Kron4ek com SHA256 conferido, o caminho comprovado no Colab (o Wine do
+    apt dispara o anti-depurador do MT5); (1) o script oficial de Linux da
+    MetaQuotes; (2) o mt5setup.exe em modo silencioso"""
+    instalador = os.path.join(HERE, "instalar_mt5.py")
+    if os.path.exists(instalador):
+        log("rodando o instalar_mt5.py do repo (Wine 11.6 wow64 + mt5setup oficial)...")
+        rc, out = _run([sys.executable, instalador], timeout=1800, env=wine_env())
+        _set_prefix(ALT_PREFIX)
+        if terminal_ok(): return True
+        log("instalar_mt5.py terminou (rc=" + str(rc) + ") sem terminal em " + ALT_PREFIX + " — tentando os outros caminhos. Fim da saida: " + out[-300:])
+        _set_prefix(DEFAULT_PREFIX)
     env = wine_env()
     script = "/tmp/mt5linux.sh"
     for url in SCRIPT_URLS:
@@ -169,7 +217,7 @@ def install_mt5():
     if not shutil.which("wine"): _apt(["wine64", "wine"])
     setup = "/tmp/mt5setup.exe"
     if not _download(SETUP_URL, setup): raise RuntimeError("nao consegui baixar o mt5setup.exe.")
-    _run(["wine", setup, "/auto"], timeout=1200, env=env)
+    _run([_wine_exe("wine"), setup, "/auto"], timeout=1200, env=env)
     if terminal_ok(): return True
     raise RuntimeError("o MT5 nao foi instalado: terminal64.exe nao apareceu em " + MT5_DIR +
                        ". Rode a celula de preparacao de novo; se persistir, instale uma vez com tela (Xvfb + VNC) e salve o prefixo no Drive.")
@@ -177,6 +225,7 @@ def install_mt5():
 
 def prepare_environment():
     """idempotente: tela virtual -> restaura do Drive OU instala -> salva no Drive"""
+    _resolve_prefix()
     ensure_xvfb()
     if terminal_ok():
         log("MT5 ja instalado neste runtime — nada a preparar.")
@@ -229,7 +278,7 @@ def warmup_login(sec):
                 "\nServer=" + str(sec["MT5_SERVER"]) + "\nSymbol=" + str(CFG["mt5_symbol"]) + "\nPeriod=" + str(CFG["mt5_timeframe"]) + "\n")
     try:
         log("abrindo o terminal para autenticar na conta demo e sincronizar o historico (ate ~3 min)...")
-        p = subprocess.Popen(["wine", TERMINAL, "/portable", "/config:judge_login.ini"],
+        p = subprocess.Popen([_wine_exe("wine"), TERMINAL, "/portable", "/config:judge_login.ini"],
                              cwd=MT5_DIR, env=wine_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(36):
             time.sleep(5)
@@ -243,7 +292,7 @@ def warmup_login(sec):
 
 
 def _kill_wine():
-    _run(["wineserver", "-k"], timeout=60, env=wine_env())
+    _run([_wine_exe("wineserver"), "-k"], timeout=60, env=wine_env())
     time.sleep(2)
 
 
@@ -298,7 +347,7 @@ def compile_ea(nome):
     if os.path.exists(logf): os.remove(logf)
     if not os.path.exists(METAEDITOR):
         raise RuntimeError("metaeditor64.exe nao encontrado em " + MT5_DIR + " — a compilacao headless exige o MetaEditor da instalacao.")
-    rc, _out = _run(["wine", METAEDITOR, "/compile:" + _win_path(alvo), "/log:" + _win_path(logf)],
+    rc, _out = _run([_wine_exe("wine"), METAEDITOR, "/compile:" + _win_path(alvo), "/log:" + _win_path(logf)],
                     timeout=300, env=wine_env(), cwd=MT5_DIR)
     texto = ""
     if os.path.exists(logf):
@@ -359,7 +408,7 @@ def run_tester(nome, sec):
             if os.path.exists(antigo): os.remove(antigo)
         log("rodando o teste-juiz de " + nome + " (" + str(CFG["mt5_from"]) + " a " + str(CFG["mt5_to"]) +
             ", cada tick baseado em ticks reais; pode levar muitos minutos)...")
-        rc, _out = _run(["wine", TERMINAL, "/portable", "/config:judge_tester.ini"],
+        rc, _out = _run([_wine_exe("wine"), TERMINAL, "/portable", "/config:judge_tester.ini"],
                         timeout=int(fabconfig.MT5_TEST_TIMEOUT_MIN) * 60, env=wine_env(), cwd=MT5_DIR)
         _kill_wine()
         for ext in (".htm", ".html"):
@@ -498,6 +547,7 @@ def judge_candidate(cand, sec):
 
 
 def judge_zip(zip_path, sec=None):
+    _resolve_prefix()
     sec = sec or get_credentials()
     return judge_candidate(stage_zip(zip_path), sec)
 
