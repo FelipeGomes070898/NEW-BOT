@@ -388,11 +388,13 @@ def compile_ea(nome):
 
 
 # ================================================================== o teste
-def write_tester_ini(nome, sec):
+def write_tester_ini(nome, sec, de=None, ate=None):
     """o .ini do Strategy Tester: XAUUSD M5, cada tick baseado em ticks reais
     (Model=4), ano completo da config, deposito/alavancagem da config,
     otimizacao desligada, relatorio em arquivo e terminal se desligando no fim.
-    A senha vai SO neste arquivo temporario, apagado depois do teste."""
+    A senha vai SO neste arquivo temporario, apagado depois do teste.
+    de/ate (opcional): outro periodo de teste (o otimizador usa para validar
+    os passes no periodo de validacao, sem tocar no periodo do juiz)."""
     rel = nome + "_report"
     ini = os.path.join(MT5_DIR, "judge_tester.ini")
     linhas = ["[Tester]",
@@ -401,8 +403,8 @@ def write_tester_ini(nome, sec):
               "Symbol=" + str(CFG["mt5_symbol"]),
               "Period=" + str(CFG["mt5_timeframe"]),
               "Model=4",
-              "FromDate=" + str(CFG["mt5_from"]),
-              "ToDate=" + str(CFG["mt5_to"]),
+              "FromDate=" + str(de or CFG["mt5_from"]),
+              "ToDate=" + str(ate or CFG["mt5_to"]),
               "ForwardMode=0",
               "Deposit=" + str(int(float(CFG["mt5_deposit"]))),
               "Currency=" + str(CFG["mt5_currency"]),
@@ -420,10 +422,11 @@ def write_tester_ini(nome, sec):
     return ini, rel
 
 
-def run_tester(nome, sec):
+def run_tester(nome, sec, de=None, ate=None):
     """roda o teste headless e devolve o caminho do relatorio HTML ja copiado
-    para factory/aprovados/mt5_reports/"""
-    ini, rel = write_tester_ini(nome, sec)
+    para factory/aprovados/mt5_reports/. de/ate: periodo alternativo (ver
+    write_tester_ini)."""
+    ini, rel = write_tester_ini(nome, sec, de=de, ate=ate)
     try:
         for ext in (".htm", ".html"):
             antigo = os.path.join(MT5_DIR, rel + ext)

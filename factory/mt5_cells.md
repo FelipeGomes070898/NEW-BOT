@@ -80,3 +80,32 @@ mt5_judge.mostrar_vereditos()
 - **ERRO_MT5** — o teste nem aconteceu (compilação com erro, login que não
   autenticou, relatório que não foi gerado). O motivo fica gravado no
   veredito; corrigida a causa, ele pode ser julgado de novo.
+
+---
+
+## Célula 13 — Otimizar direto no MT5 (segundo caminho de geração)
+
+```python
+#@title 13) Otimizar direto no MT5 { display-mode: "form" }
+# O SEGUNDO caminho: em vez de sortear estruturas em Python, otimiza os
+# PARAMETROS de um EA-modelo DENTRO do Strategy Tester (genetico, ticks
+# reais), no periodo de OTIMIZACAO da config (2022-2025). Os melhores
+# passes sao VALIDADOS em teste unico no periodo intocado (2026) pelo
+# MESMO portao do juiz; so quem passa vira candidato em
+# factory/aprovados/mt5_otimizados.jsonl (origem_geracao=otimizador_mt5).
+# Precisa: celula 9 rodada (MT5 instalado) e os Secrets MT5_* da demo HFM.
+# Divide a trava de processo unico com o juiz: nao rode com a celula 10/12
+# julgando ao mesmo tempo (a rodada espera/pula com aviso).
+# AVISO: otimizacao em ticks reais via Wine e LENTA — as faixas padrao do
+# modelo (ema_cross: InpA, InpB, InpTpAtr, InpSlAtr) sao pequenas de
+# proposito. Alargou a faixa = multiplique o tempo.
+import os, sys, importlib
+ROOT = globals().get('ROOT') or '/content/NEW-BOT'; FAC = ROOT + '/factory'
+sys.path.insert(0, FAC)
+import mt5_optimizer; importlib.reload(mt5_optimizer)
+resultados = mt5_optimizer.otimizar()
+for r in resultados:
+    print(r['robo'], '| passe', r['passe_otimizacao']['passe'], '->', r['veredito'],
+          '| validacao: lucro', r.get('lucro'), 'PF', r.get('pf'), 'DD', r.get('dd_pct'), 'trades', r.get('trades'))
+print('candidatos do otimizador ficam em factory/aprovados/mt5_otimizados.jsonl (a celula 5 salva junto).')
+```

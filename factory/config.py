@@ -83,6 +83,24 @@ MT5_CURRENCY = "USD"
 MT5_LEVERAGE_TXT = "1:100"     # alavancagem do teste-juiz (formato texto do .ini)
 MT5_TEST_TIMEOUT_MIN = 180     # tempo maximo de UM teste no MT5 (ano inteiro em ticks reais pode demorar)
 
+# ------------------------------------------------------------------ otimizador MT5 (factory/mt5_optimizer.py)
+# SEGUNDO caminho de geracao: em vez de sortear estruturas em Python, otimiza
+# os PARAMETROS de um EA-modelo DENTRO do Strategy Tester (modo genetico),
+# no motor de verdade, com ticks reais. Disciplina anti-overfit espelhando a
+# da fabrica: a otimizacao roda SO no periodo de OTIMIZACAO abaixo; os
+# melhores passes sao RE-testados (teste unico, sem otimizar) no periodo de
+# VALIDACAO, intocado pela busca, e julgados pelo MESMO portao do juiz
+# (MT5_GATE_*). So quem passa na validacao vira candidato em
+# factory/aprovados/mt5_otimizados.jsonl. Otimizar direto na validacao =
+# teste invalido.
+MT5_OPT_FROM = "2022.01.01"        # periodo de OTIMIZACAO (a busca so enxerga isto)
+MT5_OPT_TO = "2025.12.31"
+MT5_OPT_VALID_FROM = "2026.01.01"  # periodo de VALIDACAO (intocado: so o teste final ve)
+MT5_OPT_VALID_TO = "2026.12.31"
+MT5_OPT_VALIDAR_TOP = 5            # quantos dos melhores passes vao para a validacao
+MT5_OPT_CRITERION = 5              # criterio da otimizacao genetica: 5 = Sharpe max (0=saldo, 1=PF, 2=payoff, 3=DD min, 4=recovery, 6=custom)
+MT5_OPT_TIMEOUT_MIN = 240          # tempo maximo da rodada de otimizacao inteira
+
 # ------------------------------------------------------------------ motor
 N_AHEAD = 48             # barras M5 a frente na saida por tempo (48 x 5 min = 4h)
 
@@ -103,7 +121,11 @@ def default_cfg():
         mt5_gate_dd_max_pct=MT5_GATE_DD_MAX_PCT, mt5_gate_trades_min=MT5_GATE_TRADES_MIN,
         mt5_gate_month_max_pct=MT5_GATE_MONTH_MAX_PCT, mt5_symbol=MT5_SYMBOL,
         mt5_timeframe=MT5_TIMEFRAME, mt5_from=MT5_FROM, mt5_to=MT5_TO,
-        mt5_deposit=MT5_DEPOSIT, mt5_currency=MT5_CURRENCY, mt5_leverage=MT5_LEVERAGE_TXT)
+        mt5_deposit=MT5_DEPOSIT, mt5_currency=MT5_CURRENCY, mt5_leverage=MT5_LEVERAGE_TXT,
+        mt5_opt_from=MT5_OPT_FROM, mt5_opt_to=MT5_OPT_TO,
+        mt5_opt_valid_from=MT5_OPT_VALID_FROM, mt5_opt_valid_to=MT5_OPT_VALID_TO,
+        mt5_opt_validar_top=MT5_OPT_VALIDAR_TOP, mt5_opt_criterion=MT5_OPT_CRITERION,
+        mt5_opt_timeout_min=MT5_OPT_TIMEOUT_MIN)
 
 def new_session_seed():
     """seed aleatoria por sessao: a busca NAO repete a mesma trajetoria a cada sessao
