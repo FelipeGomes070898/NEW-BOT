@@ -36,8 +36,16 @@ no codigo, nada e impresso no log; o .ini que carrega a senha e apagado ao fim
 de cada execucao. Sem as credenciais, o modulo para e diz exatamente o que
 falta — ele NAO inventa conta.
 
+MODO DIAGNOSTICO (julgar_diagnostico): para nao esperar um finalista
+completo do funil, julga os quase-finalistas guardados — quem passou no
+HOLDOUT (factory/aprovados/holdout/*.zip) e depois os da ROBUSTEZ
+(factory/aprovados/robusto_*.zip) — pelo MESMO pipeline. Os vereditos vao
+para factory/aprovados/mt5_diagnostico.jsonl com diagnostico=true: provam
+que a maquina funciona, mas NAO sao aprovacao e nunca entram em
+mt5_verdicts.jsonl.
+
 Uso no notebook: celulas em factory/mt5_cells.md (preparar / julgar / ver).
-Uso por linha de comando:  python mt5_judge.py preparar|julgar|vereditos
+Uso por linha de comando:  python mt5_judge.py preparar|julgar|diagnostico [n]|vereditos
 ================================================================================="""
 import hashlib, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, zipfile
 from datetime import datetime
@@ -93,6 +101,8 @@ WORK_DIR = os.path.join(tempfile.gettempdir(), "mt5_judge_work")
 APROVADOS_DIR = os.path.join(HERE, "aprovados")
 VERDICTS_LOG = os.path.join(APROVADOS_DIR, "mt5_verdicts.jsonl")
 STATUS_LOG = os.path.join(APROVADOS_DIR, "mt5_status.json")
+DIAG_LOG = os.path.join(APROVADOS_DIR, "mt5_diagnostico.jsonl")
+HOLDOUT_DIR = os.path.join(APROVADOS_DIR, "holdout")
 REPORTS_DIR = os.path.join(APROVADOS_DIR, "mt5_reports")
 DISPLAY = ":99"
 SCRIPT_URLS = ["https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5linux.sh",
@@ -519,6 +529,12 @@ def _append_verdict(rec):
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
+def _append_diag(rec):
+    os.makedirs(APROVADOS_DIR, exist_ok=True)
+    with open(DIAG_LOG, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
 def _already_judged():
     feitos = {}
     if os.path.exists(VERDICTS_LOG):
@@ -535,6 +551,15 @@ def _verdict_records():
     recs = []
     if os.path.exists(VERDICTS_LOG):
         for linha in open(VERDICTS_LOG, encoding="utf-8"):
+            try: recs.append(json.loads(linha))
+            except Exception: continue
+    return recs
+
+
+def _diag_records():
+    recs = []
+    if os.path.exists(DIAG_LOG):
+        for linha in open(DIAG_LOG, encoding="utf-8"):
             try: recs.append(json.loads(linha))
             except Exception: continue
     return recs
@@ -562,13 +587,18 @@ def _set_status(estado, robo_atual=None, etapa=None):
             r = recs[-1]; m = r.get("metricas") or {}
             ult = dict(robo=r.get("robo"), veredito=r.get("veredito"), lucro=m.get("lucro"),
                        pf=m.get("pf"), dd=m.get("dd_pct"), trades=m.get("trades"), quando=r.get("ts"))
+        drecs = _diag_records()
+        udiag = None
+        if drecs:
+            r = drecs[-1]
+            udiag = dict(robo=r.get("robo"), veredito=r.get("veredito"), quando=r.get("ts"))
         st = dict(estado=estado, robo_atual=robo_atual, etapa=etapa,
                   desde=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
                   fila=_queue_count(), julgados=len(recs),
                   aprovados_mt5=sum(1 for r in recs if r.get("veredito") == "APROVADO_MT5"),
                   reprovados_mt5=sum(1 for r in recs if r.get("veredito") == "REPROVADO_MT5"),
                   erros_mt5=sum(1 for r in recs if r.get("veredito") == "ERRO_MT5"),
-                  ultimo_veredito=ult)
+                  ultimo_veredito=ult, ultimo_diagnostico=udiag)
         os.makedirs(APROVADOS_DIR, exist_ok=True)
         tmp = STATUS_LOG + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(st, f, ensure_ascii=False)
@@ -609,8 +639,12 @@ def _release_judge_lock(fd):
     os.close(fd)
 
 
-def judge_candidate(cand, sec):
-    """julga UM candidato ja preparado (dict de stage_zip) e grava o veredito"""
+def judge_candidate(cand, sec, diagnostico=None):
+    """julga UM candidato ja preparado (dict de stage_zip) e grava o veredito.
+    Com diagnostico="holdout"|"robustez" e o MODO DIAGNOSTICO: mesmo pipeline
+    (compila -> testador -> relatorio -> portao), mas o veredito vai para
+    mt5_diagnostico.jsonl com diagnostico=true — NUNCA para mt5_verdicts.jsonl
+    e nunca conta como aprovacao; e so a prova de fumaca da maquina."""
     nome = cand["nome"]
     rec = dict(ts=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), robo=nome,
                origem=cand.get("origem"), sha256=_sha256(cand["origem"]) if cand.get("origem") else None,
@@ -618,6 +652,9 @@ def judge_candidate(cand, sec):
                periodo=str(CFG["mt5_from"]) + " a " + str(CFG["mt5_to"]),
                deposito=CFG["mt5_deposit"], alavancagem=CFG["mt5_leverage"],
                cobertura_ticks="nao medida automaticamente — confira a cobertura no Diario do testador (PACOTE_VALIDACAO_MT5.md, passo 3)")
+    if diagnostico:
+        rec.update(diagnostico=True, etapa_origem=diagnostico)
+        if cand.get("spec_hash"): rec["spec_hash"] = cand["spec_hash"]
     try:
         stage_to_terminal(cand)
         _set_status("julgando", robo_atual=nome, etapa="compilando")
@@ -634,7 +671,10 @@ def judge_candidate(cand, sec):
     except Exception as e:
         rec.update(veredito="ERRO_MT5", erro=str(e))
         log(nome + ": ERRO_MT5 — " + str(e))
-    _append_verdict(rec)
+    if diagnostico:
+        _append_diag(rec)
+    else:
+        _append_verdict(rec)
     _set_status("julgando", robo_atual=nome)      # painel: contadores e ultimo veredito frescos
     return rec
 
@@ -697,6 +737,106 @@ def _judge_approved_run():
     return resultados
 
 
+# ================================================================== modo diagnostico
+def _diag_candidates():
+    """quase-finalistas que a fabrica ja guardou, melhores primeiro:
+    1) HOLDOUT: factory/aprovados/holdout/*.zip — o zip completo que a propria
+       fabrica grava de TODO robo que passa no holdout (engine.zip_of), numa
+       subpasta que o juiz oficial nao varre;
+    2) ROBUSTEZ: factory/aprovados/robusto_*.zip — salvos pela fabrica ao
+       passar na robustez (o .json irmao traz o veredito da fabrica).
+    Dentro de cada grupo, maior US$/dia (o daily do relatorio dentro do zip)
+    primeiro. Devolve [{zip, etapa, daily, sha, spec_hash}]."""
+    def info_de(zpath):
+        daily, spec_hash = 0.0, None
+        try:
+            with zipfile.ZipFile(zpath) as z:
+                for n in z.namelist():
+                    if n.endswith(".json") and "/" not in n:
+                        r = json.loads(z.read(n).decode("utf-8", "ignore"))
+                        d = r.get("daily")
+                        if isinstance(d, (int, float)): daily = float(d)
+                        if isinstance(r.get("spec"), dict):
+                            spec_hash = hashlib.sha256(json.dumps(r["spec"], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+                        break
+        except Exception:
+            pass
+        return daily, spec_hash
+    grupos = []
+    if os.path.isdir(HOLDOUT_DIR):
+        grupos.append(("holdout", [os.path.join(HOLDOUT_DIR, f) for f in os.listdir(HOLDOUT_DIR) if f.endswith(".zip")]))
+    if os.path.isdir(APROVADOS_DIR):
+        grupos.append(("robustez", [os.path.join(APROVADOS_DIR, f) for f in os.listdir(APROVADOS_DIR)
+                                    if f.startswith("robusto_") and f.endswith(".zip")]))
+    out = []
+    for etapa, zips in grupos:
+        linha = []
+        for zp in zips:
+            daily, spec_hash = info_de(zp)
+            linha.append(dict(zip=zp, etapa=etapa, daily=daily, sha=_sha256(zp), spec_hash=spec_hash))
+        out.extend(sorted(linha, key=lambda c: (-c["daily"], os.path.basename(c["zip"]))))
+    return out
+
+
+def _diag_done():
+    """hashes (do zip e da spec) ja diagnosticados com veredito final.
+    ERRO_MT5 nao entra: o teste nem aconteceu, pode tentar de novo —
+    mesma convencao do juiz oficial."""
+    shas, specs = set(), set()
+    for r in _diag_records():
+        if r.get("veredito") in ("APROVADO_MT5", "REPROVADO_MT5"):
+            if r.get("sha256"): shas.add(r["sha256"])
+            if r.get("spec_hash"): specs.add(r["spec_hash"])
+    return shas, specs
+
+
+def julgar_diagnostico(limite=3):
+    """MODO DIAGNOSTICO (teste de fumaca): julga no MT5 os quase-finalistas
+    guardados — quem passou no HOLDOUT primeiro, depois os da ROBUSTEZ —
+    para provar a maquina inteira (export -> compilacao -> testador ->
+    relatorio -> portao) sem esperar um finalista completo do funil.
+    Os vereditos vao para mt5_diagnostico.jsonl com diagnostico=true:
+    NAO sao aprovacao, NAO entram em mt5_verdicts.jsonl e NAO contam em
+    numero nenhum do painel/funil. Um juiz por vez, como o oficial."""
+    fd = _try_acquire_judge_lock()
+    if fd is None:
+        log("outro juiz MT5 ja esta julgando — diagnostico pulado (um juiz por vez).")
+        return []
+    try:
+        return _julgar_diagnostico_locked(limite)
+    finally:
+        _release_judge_lock(fd)
+
+
+def _julgar_diagnostico_locked(limite):
+    try:
+        prepare_environment()
+        try:
+            sec = get_credentials()
+        except CredenciaisAusentes as e:
+            _set_status("erro")
+            print(str(e)); return []
+        warmup_login(sec)
+        shas, specs = _diag_done()
+        cands = [c for c in _diag_candidates() if c["sha"] not in shas and c["spec_hash"] not in specs]
+        if not cands:
+            log("diagnostico: nenhum quase-finalista novo (holdout/robustez ja diagnosticados ou nenhum guardado).")
+            _set_status("aguardando")
+            return []
+        resultados = []
+        for c in cands[:max(1, int(limite))]:
+            log("diagnostico (" + c["etapa"] + "): julgando " + os.path.basename(c["zip"]) + " ...")
+            cand = stage_zip(c["zip"])
+            if c["spec_hash"]: cand["spec_hash"] = c["spec_hash"]
+            resultados.append(judge_candidate(cand, sec, diagnostico=c["etapa"]))
+        save_prefix()
+        _set_status("aguardando")
+        return resultados
+    except Exception:
+        _set_status("erro")
+        raise
+
+
 def show_verdicts():
     """imprime a tabela de vereditos do MT5 ja gravados"""
     if not os.path.exists(VERDICTS_LOG):
@@ -712,10 +852,12 @@ def show_verdicts():
 preparar = prepare_environment
 julgar_aprovados = judge_approved
 mostrar_vereditos = show_verdicts
+diagnostico = julgar_diagnostico
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "vereditos"
     if cmd == "preparar": prepare_environment()
     elif cmd == "julgar": judge_approved()
+    elif cmd == "diagnostico": julgar_diagnostico(int(sys.argv[2]) if len(sys.argv) > 2 else 3)
     elif cmd == "vereditos": show_verdicts()
-    else: print("uso: python mt5_judge.py preparar|julgar|vereditos")
+    else: print("uso: python mt5_judge.py preparar|julgar|diagnostico [n]|vereditos")
