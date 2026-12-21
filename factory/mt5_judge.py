@@ -519,6 +519,37 @@ def _already_judged():
 
 
 # ================================================================== julgamento
+def _try_acquire_judge_lock():
+    """trava de processo unico: no modo junto (celula 12) o loop continuo e a
+    celula 10 podem chamar o juiz ao mesmo tempo, e rodar a celula 12 duas
+    vezes sobe dois loops. Sem trava, dois juizes disputam o mesmo prefixo
+    Wine/MT5 e o mesmo mt5_verdicts.jsonl. Devolve o fd da trava, ou None se
+    outro juiz ja esta julgando (neste caso este ciclo e pulado)."""
+    try:
+        import fcntl
+    except ImportError:
+        return -1                      # sem fcntl (nao e Linux): segue sem trava
+    caminho = os.path.join(tempfile.gettempdir(), "mt5_judge.lock")
+    fd = os.open(caminho, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _release_judge_lock(fd):
+    if fd is None or fd < 0:
+        return
+    try:
+        import fcntl
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except Exception:
+        pass
+    os.close(fd)
+
+
 def judge_candidate(cand, sec):
     """julga UM candidato ja preparado (dict de stage_zip) e grava o veredito"""
     nome = cand["nome"]
@@ -554,7 +585,20 @@ def judge_zip(zip_path, sec=None):
 
 def judge_approved():
     """julga todos os aprovados da fabrica (a penultima etapa do funil) que
-    ainda nao tem veredito do MT5. E a funcao que a celula do juiz chama."""
+    ainda nao tem veredito do MT5. E a funcao que a celula do juiz chama.
+    Um juiz por vez: se outro processo ja esta julgando (loop da celula 12
+    duplicado, ou celula 10 junto com o loop), este ciclo e pulado."""
+    fd = _try_acquire_judge_lock()
+    if fd is None:
+        log("outro juiz MT5 ja esta julgando — pulando este ciclo (um juiz por vez).")
+        return []
+    try:
+        return _judge_approved_locked()
+    finally:
+        _release_judge_lock(fd)
+
+
+def _judge_approved_locked():
     prepare_environment()
     try:
         sec = get_credentials()
