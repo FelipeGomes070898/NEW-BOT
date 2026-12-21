@@ -33,10 +33,20 @@ O botão **⚙ configurações** do painel muda, com a fábrica rodando: núcleo
 
 Crie `factory/telegram.json`: `{"token": "SEU_TOKEN", "chat_id": "ID_DO_GRUPO", "digest_minutes": 60}`. O arquivo é ignorado pelo git. Nunca o compartilhe.
 
+## Configuração única (`factory/config.py`)
+
+Banca, desconto (haircut), custos de execução, risco e **todos** os portões de aprovação vivem num arquivo só: `factory/config.py`. Motor, painel, teste de ticks, exportador e aprimorador leem de lá — não existem mais cópias divergentes (a banca era 1.000 num lugar e o haircut era 0,25 no motor e 0,5 no aprimorador; hoje a config manda: banca US$ 1.000, haircut 0,25). Para mudar um critério, mude lá. Os valores de comissão/swap/slippage são **estimativas conservadoras** — confirme contra o extrato real da sua conta HFM e atualize no `config.py`.
+
+Novidades da auditoria de 2026-12-21, já no motor:
+
+- **Mínimo de operações da Qualidade: 200** (era 150) — aproximadamente 10× os ~20 genes de uma spec, para reduzir aprovação por sorte.
+- **Trava de cauda para grade/martingale:** robô com `mult > 1` ou mais de uma posição aberta (níveis > 1) só aprova se, no lote escolhido, a pior cesta perder no máximo 10% da banca e o pior flutuante não passar de 25% da banca (limites em `config.py`, ajustáveis no painel). Quem estoura a trava nem enxerga o holdout.
+- **Seed aleatória por sessão:** cada sessão sorteia uma seed nova, imprime no console e salva no `aprendizado_<sessão>.json` — a busca não repete a mesma trajetória e a sessão continua reproduzível depois.
+
 ## Avisos honestos
 
 - A simulação usa velas de 1 min; no MT5 real com ticks ela superestimou o lucro em ~5x. Por isso o sistema aplica desconto (lucro x0,25, queda x2,5), exige PF>=1,3, Sharpe>=1, meses/janelas positivos e lucro nos ticks reais.
-- Nenhum resultado é garantia de lucro. Valide todo robô no Strategy Tester do MT5 (ticks reais) e em demo. Os robôs só devem rodar em conta DEMO.
+- Nenhum resultado é garantia de lucro. **"Aprovado" nesta fábrica é só triagem** — o juiz final, obrigatório antes de qualquer conta real, é: (1) Strategy Tester do MT5 com ticks reais da HFM no ano completo, com PF/DD dentro do portão; (2) conciliação operação a operação entre o Python e o MT5; (3) 4–8 semanas rodando em conta DEMO com o EA real. Sem esses três passos, robô nenhum está validado. Os robôs só devem rodar em conta DEMO.
 
 ## Testes estilo StrategyQuant (já no motor)
 
@@ -56,11 +66,11 @@ Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e con
 
 ## Padrões atuais
 
-Meta US$ 30/dia, banca US$ 1.000 e pelo menos 70% dos meses positivos. Tudo muda em **⚙ configurações**.
+Meta US$ 30/dia, banca US$ 1.000, pelo menos 70% dos meses positivos e mínimo de 200 operações na Qualidade. Os padrões nascem em `factory/config.py`; o que o painel muda em **⚙ configurações** vale para os próximos robôs testados.
 
 ## Funil atual (ordem, do mais barato ao mais caro)
 
-Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → Holdout → Meta.
+Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → **Trava de cauda** (só grade/martingale: pior cesta e pior flutuante limitados, no lote escolhido) → Holdout → Meta.
 Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantados porque são baratos e reprovam quase tudo; isso deixou a busca cerca de 6 vezes mais rápida (medido em 2 núcleos).
 
 ## Aprimorar meu robô (painel → botão azul "🔧 Aprimorar meu robô")
