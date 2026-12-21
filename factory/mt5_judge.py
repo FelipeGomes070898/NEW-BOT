@@ -92,6 +92,7 @@ DRIVE_BACKUP = os.path.join(DRIVE_DIR, "mt5_prefix.tar.gz")
 WORK_DIR = os.path.join(tempfile.gettempdir(), "mt5_judge_work")
 APROVADOS_DIR = os.path.join(HERE, "aprovados")
 VERDICTS_LOG = os.path.join(APROVADOS_DIR, "mt5_verdicts.jsonl")
+STATUS_LOG = os.path.join(APROVADOS_DIR, "mt5_status.json")
 REPORTS_DIR = os.path.join(APROVADOS_DIR, "mt5_reports")
 DISPLAY = ":99"
 SCRIPT_URLS = ["https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5linux.sh",
@@ -225,6 +226,17 @@ def install_mt5():
 
 def prepare_environment():
     """idempotente: tela virtual -> restaura do Drive OU instala -> salva no Drive"""
+    _set_status("preparando")
+    try:
+        ok = _prepare_environment()
+    except Exception:
+        _set_status("erro")
+        raise
+    _set_status("aguardando")
+    return ok
+
+
+def _prepare_environment():
     _resolve_prefix()
     ensure_xvfb()
     if terminal_ok():
@@ -518,6 +530,53 @@ def _already_judged():
     return feitos
 
 
+# ================================================================== status p/ o painel
+def _verdict_records():
+    recs = []
+    if os.path.exists(VERDICTS_LOG):
+        for linha in open(VERDICTS_LOG, encoding="utf-8"):
+            try: recs.append(json.loads(linha))
+            except Exception: continue
+    return recs
+
+
+def _queue_count():
+    """zips aprovados pela fabrica ainda sem veredito final do MT5
+    (ERRO_MT5 nao conta como julgado: pode ser julgado de novo)"""
+    feitos = _already_judged()
+    n = 0
+    if os.path.isdir(APROVADOS_DIR):
+        for z in os.listdir(APROVADOS_DIR):
+            if z.endswith(".zip") and _sha256(os.path.join(APROVADOS_DIR, z)) not in feitos: n += 1
+    return n
+
+
+def _set_status(estado, robo_atual=None, etapa=None):
+    """mantem factory/aprovados/mt5_status.json atualizado para o painel
+    (server.py le o arquivo a cada atualizacao e mostra o cartao do juiz).
+    NUNCA pode quebrar o julgamento: qualquer falha aqui e engolida."""
+    try:
+        recs = _verdict_records()
+        ult = None
+        if recs:
+            r = recs[-1]; m = r.get("metricas") or {}
+            ult = dict(robo=r.get("robo"), veredito=r.get("veredito"), lucro=m.get("lucro"),
+                       pf=m.get("pf"), dd=m.get("dd_pct"), trades=m.get("trades"), quando=r.get("ts"))
+        st = dict(estado=estado, robo_atual=robo_atual, etapa=etapa,
+                  desde=datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+                  fila=_queue_count(), julgados=len(recs),
+                  aprovados_mt5=sum(1 for r in recs if r.get("veredito") == "APROVADO_MT5"),
+                  reprovados_mt5=sum(1 for r in recs if r.get("veredito") == "REPROVADO_MT5"),
+                  erros_mt5=sum(1 for r in recs if r.get("veredito") == "ERRO_MT5"),
+                  ultimo_veredito=ult)
+        os.makedirs(APROVADOS_DIR, exist_ok=True)
+        tmp = STATUS_LOG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f: json.dump(st, f, ensure_ascii=False)
+        os.replace(tmp, STATUS_LOG)
+    except Exception:
+        pass
+
+
 # ================================================================== julgamento
 def _try_acquire_judge_lock():
     """trava de processo unico: no modo junto (celula 12) o loop continuo e a
@@ -561,7 +620,9 @@ def judge_candidate(cand, sec):
                cobertura_ticks="nao medida automaticamente — confira a cobertura no Diario do testador (PACOTE_VALIDACAO_MT5.md, passo 3)")
     try:
         stage_to_terminal(cand)
+        _set_status("julgando", robo_atual=nome, etapa="compilando")
         compile_ea(nome)
+        _set_status("julgando", robo_atual=nome, etapa="testando")
         relatorio = run_tester(nome, sec)
         m = parse_report(relatorio)
         aprov, itens = apply_gate(m)
@@ -574,6 +635,7 @@ def judge_candidate(cand, sec):
         rec.update(veredito="ERRO_MT5", erro=str(e))
         log(nome + ": ERRO_MT5 — " + str(e))
     _append_verdict(rec)
+    _set_status("julgando", robo_atual=nome)      # painel: contadores e ultimo veredito frescos
     return rec
 
 
@@ -599,16 +661,27 @@ def judge_approved():
 
 
 def _judge_approved_locked():
+    try:
+        return _judge_approved_run()
+    except Exception:
+        _set_status("erro")
+        raise
+
+
+def _judge_approved_run():
     prepare_environment()
     try:
         sec = get_credentials()
     except CredenciaisAusentes as e:
+        _set_status("erro")
         print(str(e)); return []
     warmup_login(sec)
+    _set_status("aguardando")
     feitos = _already_judged()
     zips = sorted(f for f in os.listdir(APROVADOS_DIR) if f.endswith(".zip")) if os.path.isdir(APROVADOS_DIR) else []
     if not zips:
         log("nenhum robo aprovado pela fabrica aguardando o juiz (pasta factory/aprovados sem .zip).")
+        _set_status("aguardando")
         return []
     resultados = []
     for z in zips:
@@ -620,6 +693,7 @@ def _judge_approved_locked():
         log("julgando " + z + " ...")
         resultados.append(judge_candidate(stage_zip(caminho), sec))
     save_prefix()          # guarda tambem o estado logado/historico baixado para a proxima sessao
+    _set_status("aguardando")
     return resultados
 
 

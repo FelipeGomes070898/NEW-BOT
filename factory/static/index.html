@@ -133,6 +133,7 @@ button,input{pointer-events:auto}
  <div></div>
  <div class="right">
   <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>🏆 Aprovados <span class="warn">(salvos em factory/aprovados + EA no MT5)</span></h2><div class="hall" id="hall"><span class="warn">nenhum ainda…</span></div></div>
+  <div class="g" style="flex:0 0 auto"><h2>⚖️ MT5 — Juiz Final <span class="warn">(Strategy Tester · cada tick em ticks reais HFM · ano completo)</span></h2><div id="mt5card" style="font-size:11px"><span class="warn">carregando…</span></div></div>
   <div class="g" style="flex:1;display:flex;flex-direction:column;min-height:0"><h2>🎯 Quase lá <span class="warn">(passaram treino e validação, mas pararam antes da meta final · NÃO aprovados · os mais avançados primeiro)</span></h2><div class="hall" id="cands"><span class="warn">nenhum ainda…</span></div></div>
  </div>
  <div class="bot">
@@ -166,7 +167,7 @@ function init(){
  for(let i=0;i<10;i++){const row=Math.floor(i/5),col=i%5;makeDesk(i,-8+col*4,-6+row*7)}
  addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
  addEventListener('pointermove',onMove);addEventListener('click',onClick);
- animate();poll();
+ animate();poll();mt5Poll();
 }
 function makeDesk(i,x,z){
  const g=new THREE.Group();g.position.set(x,0,z);
@@ -238,6 +239,18 @@ function conn(ok,msg){const e=document.getElementById('conn');if(ok){if(CONN.fai
 function spark(){const c=document.getElementById('spark');if(!c)return;const x=c.getContext('2d'),a=CONN.hist,W_=220,H=68;x.clearRect(0,0,W_,H);if(a.length<2)return;const mx=Math.max(...a,1);x.strokeStyle='#38bdf8';x.lineWidth=2;x.beginPath();a.forEach((v,i)=>{const X=i/(a.length-1)*W_,Y=H-4-v/mx*(H-8);i?x.lineTo(X,Y):x.moveTo(X,Y)});x.stroke()}
 let sparkT=0;
 async function poll(){try{const r=await fetch('/api/state?since='+last);if(!r.ok){conn(false,'erro '+r.status+(r.status==401?' - link sem a chave ?k=':''))}else{applyState(await r.json());conn(true);if(Date.now()-sparkT>5000){sparkT=Date.now();CONN.hist.push(+(state&&state.rate)||0);if(CONN.hist.length>60)CONN.hist.shift();spark()}}}catch(e){conn(false,'rede')}setTimeout(poll,location.hostname.match(/^(localhost|127\.)/)?600:1500)}
+const MT5EST={desligado:['#64748b','desligado'],preparando:['#f59e0b','preparando o MT5…'],aguardando:['#38bdf8','aguardando robôs'],julgando:['#34d399','JULGANDO'],erro:['#f87171','erro']};
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function mt5List(L){if(!L||!L.length)return'';const cor=v=>v==='APROVADO_MT5'?'#34d399':v==='REPROVADO_MT5'?'#f87171':'#fbbf24';return '<div style="margin-top:5px;border-top:1px solid #1e293b;padding-top:4px;max-height:132px;overflow-y:auto">'+L.map(r=>`<div style="padding:2px 0;border-bottom:1px solid #1e293b"><b>${esc(r.robo)}</b> <span style="color:${cor(r.veredito)}">${esc(r.veredito)}</span><br><span class="warn">${r.pf!=null?'PF '+r.pf+' · ':''}${r.dd!=null?'DD '+r.dd+'% · ':''}${r.lucro!=null?'lucro US$ '+r.lucro:''}${r.trades!=null?' · '+r.trades+' ops':''}</span></div>`).join('')+'</div>'}
+function mt5Render(j){const el=document.getElementById('mt5card');if(!el)return;
+ if(!j.existe){el.innerHTML='<span class="warn">juiz ainda não preparado nesta sessão</span>'+mt5List(j.ultimos);return}
+ const e=MT5EST[j.estado]||MT5EST.desligado;let h=`<div style="display:flex;align-items:center;gap:6px"><span style="width:9px;height:9px;border-radius:50%;background:${e[0]};display:inline-block;flex:0 0 auto"></span><b>${e[1]}</b>${j.desde?`<span class="warn">· atualizado ${esc(String(j.desde).slice(11))}</span>`:''}</div>`;
+ if(j.estado==='julgando'&&j.robo_atual)h+=`<div style="margin-top:4px">🤖 <b>${esc(j.robo_atual)}</b>${j.etapa==='compilando'?' · compilando o EA…':j.etapa==='testando'?' · rodando o teste em ticks reais…':''}</div>`;
+ h+=`<div style="margin-top:4px">fila: <b>${j.fila||0}</b> · julgados: <b>${j.julgados||0}</b> · <span style="color:#34d399">aprovados ${j.aprovados_mt5||0}</span> · <span style="color:#f87171">reprovados ${j.reprovados_mt5||0}</span> · erros ${j.erros_mt5||0}</div>`;
+ if(j.ultimo_diagnostico)h+=`<div style="margin-top:4px"><span class="warn">🧪 último diagnóstico:</span> <b>${esc(j.ultimo_diagnostico.robo)}</b> · ${esc(j.ultimo_diagnostico.veredito)} <span class="warn">(${esc(String(j.ultimo_diagnostico.quando||'').slice(0,16))})</span></div>`;
+ h+=mt5List(j.ultimos);
+ el.innerHTML=h}
+async function mt5Poll(){try{const r=await fetch('/api/mt5/state');if(r.ok)mt5Render(await r.json())}catch(e){}setTimeout(mt5Poll,3000)}
 function setp(v){fetch('/api/set?pace='+v);document.querySelectorAll('.btn').forEach(b=>b.classList.remove('on'))}
 function pause(){const p=!(state&&state.paused);fetch('/api/set?paused='+(p?1:0));document.getElementById('bp').textContent=p?'▶ continuar':'⏸ pausar'}
 function pick(e){mouse.x=e.clientX/innerWidth*2-1;mouse.y=-(e.clientY/innerHeight)*2+1;ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(scene.children,true).find(h=>h.object.userData.slot!==undefined);return hit?hit.object.userData.slot:null}

@@ -78,6 +78,27 @@ def ag_start(body):
         finally: AG["carregando"] = False
     threading.Thread(target=go, daemon=True).start(); return {"ok": True}
 
+def _mt5_state():
+    """estado do juiz final MT5 para o painel: le mt5_status.json (escrito por
+    mt5_judge.py a cada etapa) + os ultimos vereditos de mt5_verdicts.jsonl,
+    direto dos arquivos a cada consulta — sem cache, igual ao resto do painel"""
+    ap = os.path.join(HERE, "aprovados")
+    st = None
+    try:
+        with open(os.path.join(ap, "mt5_status.json"), encoding="utf-8") as f: st = json.load(f)
+    except Exception: st = None
+    ult = []
+    try:
+        with open(os.path.join(ap, "mt5_verdicts.jsonl"), encoding="utf-8") as f:
+            recs = [json.loads(l) for l in f if l.strip()]
+    except Exception: recs = []
+    for r in recs[-5:][::-1]:
+        m = r.get("metricas") or {}
+        ult.append(dict(robo=r.get("robo"), veredito=r.get("veredito"), lucro=m.get("lucro"), pf=m.get("pf"), dd=m.get("dd_pct"), trades=m.get("trades"), quando=r.get("ts")))
+    if st is None: return dict(existe=False, ultimos=ult)
+    st = dict(st); st["existe"] = True; st["ultimos"] = ult
+    return st
+
 MR = {"job": None, "resume": False}      # aprimorar meu robo: um trabalho por vez
 
 def mr_start(body):
@@ -134,6 +155,7 @@ class H(BaseHTTPRequestHandler):
             f = AG["f"]; r = f.achar(int(q.get("id", ["-1"])[0])) if f else None
             if not r: return self.send(404, '{"erro":"robô não encontrado"}')
             import agenda; return self.send(200, json.dumps([dict(titulo=a, nome=b, texto=c) for a, b, c in agenda.codigo_ea(f.D, r, f.cfg)]))
+        if u.path == "/api/mt5/state": return self.send(200, json.dumps(_mt5_state(), default=str))
         if u.path == "/api/iq/state": return self.send(200, json.dumps(dict(rodando=IQ["rodando"], log=IQ["log"][-60:], res=IQ["res"], multi=IQ["multi"], fab=IQ["fab"], form=IQ["form"], prog=IQ["prog"], err=IQ["err"]), default=str))
         if u.path == "/api/iq/robo":
             import zipfile, io; pasta = os.path.join(HERE, "aprovados", "velas_iq")
