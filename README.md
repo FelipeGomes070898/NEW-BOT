@@ -61,7 +61,7 @@ Ainda faltam: checar outros timeframes, mais ticks reais (exportar do MT5) e aut
 
 ## Baixar robôs pelo painel
 
-- **🏆 Aprovados** e **🎯 Quase lá** têm o link **⬇ baixar EA (.mq5)**: baixa um zip com `Experts/Fab_N.mq5`, `Include/FactoryCore.mqh`, o `.json` e um `LEIA-ME.txt`.
+- **🏆 Finalistas — aguardando MT5** e **🎯 Quase lá** têm o link **⬇ baixar EA (.mq5)**: baixa um zip com `Experts/Fab_N.mq5`, `Include/FactoryCore.mqh`, o `.json` e um `LEIA-ME.txt`. "Finalistas" são os que passaram em **todas** as etapas da fábrica — eles ainda **não** estão aprovados: ficam na fila do juiz MT5 (última etapa do funil) e o zip deles diz "AGUARDANDO MT5".
 - **Quase lá** lista robôs que passaram treino e validação e pararam antes da meta final, os mais avançados primeiro. Eles NÃO foram aprovados: o `LEIA-ME.txt` do zip diz em qual etapa pararam. A lista guarda os 300 mais recentes e some quando a fábrica reinicia.
 
 ## Padrões atuais
@@ -71,6 +71,7 @@ Meta US$ 30/dia, banca US$ 1.000, pelo menos 70% dos meses positivos e mínimo d
 ## Funil atual (ordem, do mais barato ao mais caro)
 
 Treino → Validação → **Custo real** (treino com custos 5x) → Conta → Aprimorar → **Qualidade** (PF, Sharpe, meses positivos, janelas, com custos 5x) → Robustez (spread +50%, vizinhança, Monte Carlo, sem maiores ganhos, ordens omitidas, walk-forward, teste inédito) → Ticks reais → **Trava de cauda** (só grade/martingale: pior cesta e pior flutuante limitados, no lote escolhido) → Holdout → Meta → **MT5 (juiz final, dentro do Colab)**.
+A etapa **MT5 é a última do funil**: quem passa em todas as etapas de Python (inclusive o replay de ticks reais, que continua sendo a peneira rápida logo antes dela) recebe o veredito interno "APROVADO NA FÁBRICA — aguardando MT5", tem o zip salvo em `factory/aprovados/` e entra na fila do juiz. **"Aprovado" de verdade só existe depois do veredito `APROVADO_MT5`** — é ele que fecha o funil e conta nos números (a barra "MT5 ✓" do painel).
 Nenhum critério final foi afrouxado. A Qualidade e o Custo real foram adiantados porque são baratos e reprovam quase tudo; isso deixou a busca cerca de 6 vezes mais rápida (medido em 2 núcleos).
 
 ## Juiz final: MT5 dentro do Colab (`factory/mt5_judge.py`)
@@ -80,7 +81,7 @@ Tudo acima é **triagem**. Quem passa no funil inteiro ainda é só candidato: a
 - **Portão pré-declarado** (em `factory/config.py`, seção `MT5_*`): lucro > 0, PF ≥ 1,20, DD de equity ≤ 30%, ≥ 100 operações e nenhum mês com mais de 50% do lucro total. Mexeu na régua depois de ver o resultado = teste inválido.
 - **Vereditos** `APROVADO_MT5` / `REPROVADO_MT5` (e `ERRO_MT5` quando o teste nem acontece) ficam gravados em `factory/aprovados/mt5_verdicts.jsonl`, com as métricas e o relatório HTML do testador em `factory/aprovados/mt5_reports/` — a célula 5 salva os dois junto com os robôs. Quem já foi julgado não é julgado de novo.
 - **Só robô `APROVADO_MT5` conta como aprovado.** E mesmo ele ainda passa por 4–8 semanas em conta demo antes de qualquer conversa sobre conta real (ver `PACOTE_VALIDACAO_MT5.md` na auditoria).
-- **Como usar:** cole as células de `factory/mt5_cells.md` no fim do notebook (9 = preparar o MT5, 10 = julgar os aprovados, 11 = ver vereditos). A célula 10 precisa dos Secrets do Colab `MT5_LOGIN`, `MT5_PASSWORD` e `MT5_SERVER` da conta **demo** HFM (é o login que baixa os ticks reais da HFM; sem eles o juiz para e diz o que falta). O prefixo do Wine fica salvo no Drive (`Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz`) para não reinstalar a cada sessão.
+- **Como usar:** cole as células de `factory/mt5_cells.md` no fim do notebook (9 = preparar o MT5, 10 = julgar os finalistas, 11 = ver vereditos, 12 = juiz contínuo em segundo plano, junto com a fábrica). A célula 10 precisa dos Secrets do Colab `MT5_LOGIN`, `MT5_PASSWORD` e `MT5_SERVER` da conta **demo** HFM (é o login que baixa os ticks reais da HFM; sem eles o juiz para e diz o que falta). O prefixo do Wine fica salvo no Drive (`Meu Drive/Fabrica_de_Robos/mt5_prefix.tar.gz`) para não reinstalar a cada sessão.
 
 ## Aprimorar meu robô (painel → botão azul "🔧 Aprimorar meu robô")
 Envie o EA (.mq5) e o .set. `factory/meurobo_core.py` emula o EA em velas M5 do HFM (Numba); `factory/meurobo.py` busca parâmetros melhores (evolução) e valida no funil

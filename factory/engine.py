@@ -570,7 +570,7 @@ def evaluate_grid(spec, rng, improve=True):
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
     st.append(("HOLDOUT", ho_ok, ho["txt"], dict(final=ho["final"], trades=ho["trades"], maxdd=ho["maxdd"])))
     st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta US${CFG['min_daily']}) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
-    return st, spec, ("APROVADO: bateu a meta" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
+    return st, spec, ("APROVADO NA FÁBRICA: bateu a meta — aguardando MT5" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
 
 # ------------------------------------------------------------------ testes estilo StrategyQuant (Monte Carlo, walk-forward, holdout)
 def mc_checks(x, seed=7):
@@ -679,7 +679,7 @@ def evaluate(spec, rng, improve=True):
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
     st.append(("HOLDOUT", ho_ok, ho["txt"], dict(final=ho["final"], trades=ho["trades"], maxdd=ho["maxdd"])))
     st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta US${CFG['min_daily']}) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
-    return st, spec, ("APROVADO: bateu a meta" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
+    return st, spec, ("APROVADO NA FÁBRICA: bateu a meta — aguardando MT5" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
 
 
 # ------------------------------------------------------------------ contas com lote variavel (bancas US$100..1000)
@@ -992,7 +992,7 @@ class Factory:
         conj = "; Preset do robo " + nm + " (" + r["name"][:90] + ")\n; Simbolo: XAUUSD | Timeframe: M5 (use o grafico M5)\n; MT5: no Testador de Estrategias/ no grafico -> Entradas -> Carregar (botao direito) -> este arquivo\n" + "\n".join(f"{k}={v.split('//')[0].strip()}" for k, v in inputs) + "\n"
         banca = float(r.get("banca") or CFG.get("bank", 1000)); dia = r.get("daily"); fin = r.get("final"); dp = r.get("dpos")
         pct_dia = (dia / banca * 100) if isinstance(dia, (int, float)) else None
-        L = [f"RELATORIO DO ROBO {nm}", "=" * 60, f"Nome: {r['name']}", f"Veredito: {r.get('verdict', '')}", "Situação: " + ("APROVADO" if aprov else f"NÃO APROVADO — parou em {r.get('stopped')} ({r.get('why', '')})"), "",
+        L = [f"RELATORIO DO ROBO {nm}", "=" * 60, f"Nome: {r['name']}", f"Veredito: {r.get('verdict', '')}", "Situação: " + ("AGUARDANDO MT5 — passou em todas as etapas da fábrica; a aprovação final é o veredito APROVADO_MT5 do juiz (Strategy Tester, ticks reais)" if aprov else f"NÃO APROVADO — parou em {r.get('stopped')} ({r.get('why', '')})"), "",
              "SIMBOLO / TIMEFRAME", "  XAUUSD (ouro) | M5 | conta DEMO recomendada | fuso: horário do servidor da corretora (HFM)", "",
              "GANHO (estimativa CONSERVADORA: lucro x0,25 e queda x2,5 em relação à simulação em velas)",
              f"  Banca usada no teste: US${banca:.0f} | lote: {r.get('lot') or r['spec'].get('lot', '?')}",
@@ -1014,7 +1014,7 @@ class Factory:
             z.writestr("Experts/" + nm + ".mq5", mq5); z.writestr("Include/FactoryCore.mqh", export_mq5.CORE.encode("utf-8-sig")); z.writestr("Include/FactoryExtra.mqh", export_mq5.EXTRA.encode("utf-8-sig"))
             z.writestr(nm + ".set", conj.encode("utf-16")); z.writestr(nm + "_utf8.set", conj.encode("utf-8"))
             z.writestr("RELATORIO.txt", "\n".join(L).encode("utf-8-sig")); z.writestr(nm + ".json", json.dumps(r, ensure_ascii=False, indent=1, default=str))
-            z.writestr("LEIA-ME.txt", ("ROBO APROVADO em todos os testes da fabrica." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + str(r.get("stopped")) + " (" + str(r.get("why")) + ").") + "\nVeja RELATORIO.txt (ganho %, etapas, timeframe) e " + nm + ".set (parametros para carregar no MT5).\n")
+            z.writestr("LEIA-ME.txt", ("ROBO FINALISTA: passou em todos os testes da fabrica — AGUARDANDO O JUIZ MT5. A aprovacao final e o veredito APROVADO_MT5 (Strategy Tester com ticks reais, dentro do Colab); sem ele, este robo NAO esta aprovado." if aprov else "ATENCAO: ESTE ROBO NAO FOI APROVADO. Parou em: " + str(r.get("stopped")) + " (" + str(r.get("why")) + ").") + "\nVeja RELATORIO.txt (ganho %, etapas, timeframe) e " + nm + ".set (parametros para carregar no MT5).\n")
         return nm, buf.getvalue()
 
     def preflight(self, spec, inp):
