@@ -4,6 +4,7 @@ custo dobrado) -> HOLDOUT -> META DIARIA em escada. No fim gera .mq5 com os valo
 import os, io, re, json, time, math, random, threading, zipfile, hashlib
 import numpy as np
 import meurobo_core as mc
+import config as fabconfig      # fonte unica de constantes: factory/config.py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "aprovados", "meurobo")
@@ -27,7 +28,7 @@ SPACE = {
     "InpUseBreakEven": (0, 1, "b"), "InpBreakEvenStart": (20.0, 300.0, "f"), "InpBreakEvenProfit": (0.0, 100.0, "f"), "InpMaxSpread": (20, 100, "i"), "InpAvoidNews": (0, 1, "b"),
 }
 LABEL = {"InpAIControlsLotSize": "IA controla o lote (sem IA => lote mínimo)", "InpSLTpMult": "Stop = X × TP", "InpTakeProfit": "Take Profit (pts)", "InpGridStep": "Distância do grid (pts)"}
-DEF = dict(goal=30.0, bank=1000.0, minutes=30, haircut=0.5, chart_tf=15, max_dd=25.0, min_pf=1.15, min_months=0.70, min_days=0.20, min_trades=120, cores=2, pause_factory=True)
+DEF = dict(goal=30.0, bank=fabconfig.BANK, minutes=30, haircut=fabconfig.HAIRCUT, chart_tf=15, max_dd=25.0, min_pf=1.15, min_months=0.70, min_days=0.20, min_trades=120, cores=2, pause_factory=True)      # banca e haircut vem de config.py (haircut era 0,5 aqui e 0,25 no motor — unificado em 0,25)
 
 def fmt(v):
     if isinstance(v, bool): return "true" if v else "false"

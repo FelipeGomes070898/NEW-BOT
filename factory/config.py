@@ -1,0 +1,89 @@
+"""================================================================================
+CONFIGURACAO UNICA DA FABRICA — fonte unica de verdade (auditoria 2026-12-21)
+================================================================================
+Banca, desconto (haircut), custos de execucao, risco e TODOS os portoes de
+aprovacao vivem AQUI. engine.py, quality.py, tickcheck.py, server.py,
+export_mq5.py e meurobo.py leem daqui — NAO duplique constantes nesses arquivos:
+se um numero muda, muda neste arquivo e vale para a fabrica inteira.
+
+CUSTOS — ATENCAO: comissao, swap e slippage abaixo sao ESTIMATIVAS conservadoras
+(teto das faixas assumidas no projeto). CONFIRME contra o extrato real da sua
+conta HFM (comissao por lote, swap long/short do XAUUSD, spread tipico por
+sessao) e atualize AQUI. Como o motor cobra os custos hoje: o spread REAL
+gravado nos dados (coluna spread do CSV da HFM) multiplicado por EXEC_STRESS
+no estagio CUSTO REAL — o multiplicador existe para cobrir spread + comissao +
+swap + slippage com folga, ate os valores reais serem plugados trade a trade.
+================================================================================="""
+import secrets
+
+# ------------------------------------------------------------------ banca e risco
+BANK = 1000.0            # banca padrao (US$) — a do formulario do notebook (BANCA_USD=1000); o painel pode mudar em tempo real
+BANKS = [1000]           # bancas da tabela final de lotes
+START = 100.0            # menor banca do funil CONTA
+LOT_PER_100 = 0.05       # lote maximo por US$100 de banca
+LOTS = [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50]
+LEVERAGE = 100           # alavancagem usada na margem simulada
+RISK_PCT = 3.0           # risco maximo planejado por cesta (% da banca)
+MAX_DD = 40.0            # drawdown maximo (%) aceito na escolha do lote
+
+# ------------------------------------------------------------------ desconto conservador (politica documentada no README: lucro x0,25, queda x2,5)
+HAIRCUT = 0.25           # fracao do lucro simulado que "vale" na meta diaria (o painel/aprimorador usava 0,5 — corrigido p/ 0,25)
+DD_MULT = 2.5            # multiplicador pessimista do drawdown ao salvar/aprovar
+
+# ------------------------------------------------------------------ custos de execucao (ESTIMATIVAS — confirmar no extrato real da HFM)
+SPREAD_REF_USD = 0.35              # spread de referencia do XAUUSD (US$/oz), teto da faixa tipica 0.25-0.35
+COMMISSION_USD_PER_001_RT = 0.07   # comissao ida+volta por 0,01 lote (US$), teto da faixa 0.03-0.07
+SWAP_USD_PER_001_NIGHT = -0.02     # swap por noite por 0,01 lote (US$)
+SLIPPAGE_USD = 0.05                # escorregamento medio por operacao (US$/oz)
+EXEC_STRESS = 5.0                  # multiplicador de custo do estagio CUSTO REAL (spread real x5 cobre os itens acima com folga)
+
+# ------------------------------------------------------------------ portoes de aprovacao (gates)
+Q_PF = 1.3               # profit factor minimo (qualidade, ja com custos 5x)
+Q_SHARPE = 1.0           # Sharpe diario minimo
+Q_TRADES = 200           # operacoes minimas no periodo de desenvolvimento (~10x os ~20 genes de uma spec — auditoria 2026-12-21; era 150)
+Q_MONTHS = 0.70          # fracao minima de meses positivos
+Q_DAYS = 0.30            # fracao minima de dias positivos (dentro do mes)
+Q_FOLDS = 4              # janelas positivas minimas (de 5)
+Q_STEP = 0.10            # degrau da escada automatica de dias+
+Q_AUTO = 1               # escada automatica de qualidade ligada
+MIN_PF = 1.05            # PF minimo em treino/validacao (resultado em R)
+MIN_OOS_IS = 0.25        # razao minima validacao/treino
+MIN_N_TREINO = 120       # operacoes minimas no treino (funil)
+MIN_N_VALID = 60         # operacoes minimas na validacao (funil)
+MIN_DAILY = 2.0          # US$/dia minimo (nivel inicial da escada da meta)
+META_FINAL = 30.0        # US$/dia da meta final
+META_AUTO = 1            # escada automatica da meta ligada
+MIN_SAVE_DAILY = 1.0     # US$/dia minimo para salvar como "vale usar"
+MAX_SAVE_DD = 30.0       # drawdown maximo (%) ja com DD_MULT para salvar
+MIN_ROBUST_DAILY = 0.10  # US$/dia minimo no estagio ROBUSTEZ
+MIN_ROBUST_TRADES = 60   # operacoes minimas no estagio ROBUSTEZ
+
+# ------------------------------------------------------------------ trava de cauda p/ grade/martingale (auditoria 2026-12-21)
+# Spec com mult > 1.0 ou mais de uma posicao aberta ao mesmo tempo (levels > 1 ou
+# unidades lineares) so aprova se, NO LOTE ESCOLHIDO pela tabela de bancas:
+TAIL_MAX_WORST_PCT = 10.0    # a pior cesta nao pode perder mais que isto (% da banca)
+TAIL_MAX_FLOAT_PCT = 25.0    # o pior flutuante de uma cesta nao pode passar disto (% da banca)
+
+# ------------------------------------------------------------------ motor
+N_AHEAD = 48             # barras M5 a frente na saida por tempo (48 x 5 min = 4h)
+
+def default_cfg():
+    """o dict CFG que o engine usa (o painel pode sobrescrever chaves em tempo real)"""
+    return dict(
+        lot_per_100=LOT_PER_100, exec_stress=EXEC_STRESS, haircut=HAIRCUT, dd_mult=DD_MULT,
+        risk_pct=RISK_PCT, q_pf=Q_PF, q_sharpe=Q_SHARPE, q_trades=Q_TRADES, q_months=Q_MONTHS,
+        q_days=Q_DAYS, q_step=Q_STEP, q_auto=Q_AUTO, q_folds=Q_FOLDS,
+        min_save_daily=MIN_SAVE_DAILY, max_save_dd=MAX_SAVE_DD, start=START, bank=BANK, banks=list(BANKS),
+        lots=list(LOTS), leverage=LEVERAGE, max_dd=MAX_DD, min_daily=MIN_DAILY, meta_final=META_FINAL,
+        meta_auto=META_AUTO, min_robust_daily=MIN_ROBUST_DAILY, min_robust_trades=MIN_ROBUST_TRADES,
+        min_n_treino=MIN_N_TREINO, min_n_valid=MIN_N_VALID, min_pf=MIN_PF, min_oos_is=MIN_OOS_IS,
+        tail_max_worst_pct=TAIL_MAX_WORST_PCT, tail_max_float_pct=TAIL_MAX_FLOAT_PCT,
+        spread_ref=SPREAD_REF_USD, commission_001=COMMISSION_USD_PER_001_RT,
+        swap_001_noite=SWAP_USD_PER_001_NIGHT, slippage=SLIPPAGE_USD)
+
+def new_session_seed():
+    """seed aleatoria por sessao: a busca NAO repete a mesma trajetoria a cada sessao
+    (antes os workers partiam de uma formula fixa de relogio). A seed e impressa na
+    abertura da fabrica e salva no aprendizado_<sessao>.json — com ela, a sessao
+    inteira e reproduzivel depois."""
+    return secrets.randbits(48)

@@ -4,6 +4,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXP
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 import engine, base64
+import config as fabconfig      # fonte unica de constantes: factory/config.py
 HERE = os.path.dirname(os.path.abspath(__file__))
 def _arg(name, default):
     for i, a in enumerate(sys.argv):
@@ -26,7 +27,7 @@ try:
 except Exception as _e: print("seeds:", repr(_e))
 
 WL = dict(min_daily=(0, 10000), min_save_daily=(0, 10000), max_save_dd=(1, 100), max_dd=(1, 100), q_pf=(0.5, 5), q_sharpe=(-1, 5), q_trades=(10, 5000), q_months=(0, 1), q_days=(0, 1), meta_final=(0, 10000), meta_auto=(0, 1), q_step=(0.01, 0.5), q_auto=(0, 1), q_folds=(0, 5),
-          min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1))
+          min_pf=(0.5, 5), min_oos_is=(0, 2), bank=(10, 1000000), risk_pct=(0.1, 50), haircut=(0.01, 1), tail_max_worst_pct=(1, 50), tail_max_float_pct=(1, 90))
 
 IQ = {"rodando": False, "log": [], "res": None, "multi": None, "fab": None, "form": None, "prog": None, "err": ""}      # robo de velas IQ Option: um trabalho por vez
 
@@ -87,7 +88,7 @@ def mr_start(body):
     if "input" not in mq or "OnTick" not in mq: return {"erro": "o arquivo .mq5 não parece um Expert Advisor (faltam inputs/OnTick)"}
     num = lambda k, d, lo, hi: min(hi, max(lo, float(body.get(k, d) or d)))
     cfg = dict(goal=num("goal", 30, 0.1, 100000), bank=num("bank", 1000, 50, 1000000), minutes=num("minutes", 30, 1, 1440), cores=int(num("cores", 2, 1, NCPU)), chart_tf=int(num("chart_tf", 15, 5, 60)), max_dd=num("max_dd", 25, 5, 90),
-               haircut=num("haircut", 0.5, 0.05, 1), min_days=num("min_days", 0.30, 0, 1), min_months=num("min_months", 0.70, 0, 1))
+               haircut=num("haircut", fabconfig.HAIRCUT, 0.05, 1), min_days=num("min_days", 0.30, 0, 1), min_months=num("min_months", 0.70, 0, 1))
     MR["starting"] = True; MR["err"] = ""
     def go():      # preparar o robô (compilar o emulador etc.) demora: roda em segundo plano para o clique responder na hora (o túnel grátis desiste de respostas lentas)
         try:

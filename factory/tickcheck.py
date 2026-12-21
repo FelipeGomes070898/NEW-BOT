@@ -2,6 +2,7 @@
 Mesmas regras do grid_trade da fabrica, mas o caminho do preco dentro da vela e o real: a compra entra no ASK, a venda sai no BID,
 niveis/TP/SL/trailing sao disparados segundo a segundo. Pnl em US$ por lote 0,01 (igual ao resto da fabrica)."""
 import os, numpy as np, pandas as pd
+import config as fabconfig      # fonte unica de constantes: factory/config.py
 HERE = os.path.dirname(os.path.abspath(__file__))
 _Z = None
 
@@ -87,7 +88,8 @@ def grid_tick(i, side, g, d, units, M_BARS=288):
     for k in filled: fl[tf[k]:] += u[k] * (ls[tf[k]:ex + 1] - lp[k])
     return float(pnl), risk, int(S[min(e + ex, len(S) - 1)]), float(fl.min()), sum(u[k] for k in filled)
 
-def simple_tick(i, side, tp, sl, d, hold=48):
+def simple_tick(i, side, tp, sl, d, hold=None):
+    if hold is None: hold = fabconfig.N_AHEAD      # saida por tempo padrao do motor (config.py)
     z = _z(); S = z["s"]; A = d.A[i]
     if i + 2 >= d.n: return None
     t0 = int(d.idx[i + 1].value // 10 ** 9); e = int(np.searchsorted(S, t0, side="left"))

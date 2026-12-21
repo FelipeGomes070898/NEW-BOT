@@ -100,7 +100,7 @@ button,input{pointer-events:auto}
   <div class="row"><label>Meta final (US$/dia)<input id="mr-goal" type="number" value="30" style="width:90px"></label><label>Banca (US$)<input id="mr-bank" type="number" value="1000" style="width:90px"></label>
   <label>Tempo (min)<input id="mr-min" type="number" value="30" style="width:80px"></label><label>Núcleos<input id="mr-cores" type="number" value="2" min="1" style="width:70px"></label>
   <label>Timeframe do gráfico<select id="mr-tf"><option>5</option><option selected>15</option><option>30</option><option>60</option></select></label>
-  <label>Queda máx. (%)<input id="mr-dd" type="number" value="25" style="width:70px"></label><label>Fator conservador<input id="mr-hc" type="number" value="0.5" step="0.05" style="width:70px"></label>
+  <label>Queda máx. (%)<input id="mr-dd" type="number" value="25" style="width:70px"></label><label>Fator conservador<input id="mr-hc" type="number" value="0.25" step="0.05" style="width:70px"></label>
   <label style="flex-direction:row;align-items:flex-end;gap:5px"><input type="checkbox" id="mr-pause" checked> pausar a fábrica enquanto aprimora</label></div>
   <div class="row"><button class="b" onclick="mrStart()">▶ iniciar aprimoramento</button><button class="b b2" onclick="fetch('/api/mr/stop',{method:'POST',body:'{}'})">■ parar e gerar arquivos</button><span id="mr-msg" class="warn"></span></div></div>
  <div class="box" id="mr-st">Nenhum aprimoramento rodando.</div>
