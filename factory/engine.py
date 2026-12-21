@@ -4,10 +4,11 @@ Spec de uma estrategia: {"fam","p":{...},"filters":[...],"tp","sl"}  (TP/SL em A
 import glob, os, json, time, random, threading, itertools, math, hashlib
 from functools import lru_cache
 import numpy as np, pandas as pd
+import config as fabconfig      # FONTE UNICA de banca/custos/portoes: factory/config.py (auditoria 2026-12-21)
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 CSV = os.path.join(ROOT, "XAUUSD_M1.csv"); CACHE = os.path.join(HERE, "fact_out.npz")
-N_AHEAD = 48
+N_AHEAD = fabconfig.N_AHEAD
 TPS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0]; SLS = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0]
 PER = {"TREINO": ("2022-07-01", "2024-07-01"), "VALID": ("2024-07-01", "2025-07-01"), "TESTE": ("2025-07-01", "2026-05-01"), "HOLDOUT": ("2026-05-01", "2026-11-15")}      # HOLDOUT: periodo final intocado, so os finalistas o veem; depois dele ficam os ticks reais (16/11-10/12)
 
@@ -491,6 +492,24 @@ def tick_gate(spec):
     ok = tk["n"] >= 8 and tk["pnl"] > 0 and (bp is None or tk["pnl"] >= 0.4 * bp) and tk["worst"] > -0.6 * CFG["bank"]
     return ok, tk, bp
 
+def tail_gate(spec, acc):
+    """TRAVA DE CAUDA (auditoria 2026-12-21): spec com grade/martingale — mult > 1.0 ou mais de uma
+    posicao aberta ao mesmo tempo (levels > 1 ou unidades lineares) — so aprova se, NO LOTE ESCOLHIDO
+    pela tabela de bancas, a pior cesta e o pior flutuante do periodo de desenvolvimento couberem nos
+    limites duros de config.py (tail_max_worst_pct / tail_max_float_pct, em % da banca).
+    Devolve (ok, info); info=None quando a trava nao se aplica (posicao unica, sem grade)."""
+    g = spec.get("grid")
+    if not g: return True, None
+    mult = float(g.get("mult", 1.0)); levels = int(g.get("levels", 1))
+    if not (mult > 1.0 or levels > 1 or g.get("lin")): return True, None
+    d = data(); bank = float(acc.get("bank") or CFG["bank"]); lot = float(acc.get("lot", 0.01)); sc = lot / 0.01
+    runs = grid_run(spec, 0, d.dev)
+    pn = np.array([x[1] * sc for x in runs]) if runs else np.array([0.0])
+    fl = np.array([x[4] * sc for x in runs]) if runs else np.array([0.0])
+    worst_trade = float(pn.min()); worst_float = float(min(fl.min(), acc.get("worst_float", 0.0)))
+    ok = worst_trade >= -CFG["tail_max_worst_pct"] / 100 * bank and worst_float >= -CFG["tail_max_float_pct"] / 100 * bank
+    return ok, dict(worst_trade=round(worst_trade, 2), worst_float=round(worst_float, 2), mult=mult, levels=levels, lot=lot, bank=bank)
+
 def evaluate_grid(spec, rng, improve=True):
     st = []; d = data()
     gtr = grid_run(spec, *d.bounds["TREINO"]); t = stats(grid_R(gtr))
@@ -543,6 +562,11 @@ def evaluate_grid(spec, rng, improve=True):
     vale = vale and q_ok; ok = ok and q_ok
     tk_ok, tk, tbar = tick_gate(spec); vale = vale and tk_ok; ok = ok and tk_ok and vale
     st.append(("TICKS REAIS", tk_ok, f"{tk['n']} cestas nos ticks reais (16/11-10/12): {tk['pnl']:+.1f} US$ (velas deram {tbar:+.1f}) | pior flutuante US${tk['worst']}" if tbar is not None else f"{tk['n']} trades nos ticks reais: {tk['pnl']:+.1f} US$ | pior flutuante US${tk['worst']}", dict(tk)))
+    t_ok, tinfo = tail_gate(spec, bestb)      # trava de cauda ANTES do holdout: quem estoura a cauda nem enxerga o periodo intocado
+    if tinfo is not None:
+        vale = vale and t_ok; ok = ok and t_ok
+        st.append(("TRAVA DE CAUDA", t_ok, f"grade/martingale (mult {tinfo['mult']}x, {tinfo['levels']} níveis, lote {tinfo['lot']}): pior cesta US${tinfo['worst_trade']} · pior flutuante US${tinfo['worst_float']} · limites -{CFG['tail_max_worst_pct']:.0f}% / -{CFG['tail_max_float_pct']:.0f}% da banca US${tinfo['bank']:.0f}", tinfo))
+        if not t_ok: return st, spec, "descartado: trava de cauda (grade/martingale)"
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
     st.append(("HOLDOUT", ho_ok, ho["txt"], dict(final=ho["final"], trades=ho["trades"], maxdd=ho["maxdd"])))
     st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta US${CFG['min_daily']}) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
@@ -592,7 +616,7 @@ def holdout_gate(spec, bank, lot):
     a["txt"] = f"período final intocado {d.idx[lo].date()} a {d.idx[hi - 1].date()}: banca US${bank:.0f} · lote {a['lot']} (escolhido {lot}) → US${a['final']} | {a['trades']} ops | DD {a['maxdd']}%"; return ok, a
 
 # ------------------------------------------------------------------ funil
-CFG = dict(lot_per_100=0.05, exec_stress=5.0, haircut=0.25, dd_mult=2.5, risk_pct=3.0, q_pf=1.3, q_sharpe=1.0, q_trades=150, q_months=0.70, q_days=0.30, q_step=0.10, q_auto=1, q_folds=4, min_save_daily=1.0, max_save_dd=30.0, start=100.0, bank=1000.0, banks=[1000], lots=[0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.10, 0.12, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50], leverage=100, max_dd=40.0, min_daily=2.0, meta_final=30.0, meta_auto=1, min_robust_daily=0.10, min_robust_trades=60, min_n_treino=120, min_n_valid=60, min_pf=1.05, min_oos_is=0.25)
+CFG = fabconfig.default_cfg()      # fonte unica: factory/config.py — banca, custos, desconto e portoes vivem LA; o painel sobrescreve chaves em tempo real
 
 def evaluate(spec, rng, improve=True):
     """devolve lista de etapas [(nome, ok, texto, extra)], spec final e veredito"""
@@ -753,6 +777,8 @@ class Factory:
         self.procs = procs; self.pool = None; self.workers = workers; self.lock = threading.Lock(); self.plock = threading.Lock(); self.inflight = 0; self.seen = set(); self.newk = []; self.chunk = 0; self.pend = []; self.seen_loaded = 0; self.carried = 0; self.mem_dir = None; self.sess = os.environ.get("FAB_SESSION") or time.strftime("%Y%m%d-%H%M%S"); self.events = []; self.eid = 0; self.pace = 6.0; self.paused = False; self.stop = False
         self.counts = dict(repetidos=0, gerados=0, treino=0, valid=0, conta=0, dobrou=0, aprimorados=0, robustos=0, meta=0, holdout=0, holdout_vistos=0); self.hall = []; self.cands = []; self.holdok = []; self.hold_n = 0; self.slots = [dict(slot=i, state="idle") for i in range(workers)]
         self.t0 = time.time(); self.rid = 0; self.queue = []; self.threads = []; self.elite = []; self.elite_d = []; self.elite_late = []; self.evolve = 0.5; self.target_meta = 1; self.learn_p = 0.5; self.L = dict(fam={}, filt={}, tp={}, sl={}, grid={}); self.hs = np.zeros(24); self.hc = np.zeros(24)
+        self.seed = fabconfig.new_session_seed()      # seed ALEATORIA por sessao (auditoria 2026-12-21): impressa aqui e salva no aprendizado_<sessao>.json — mesma seed, mesma trajetoria de busca
+        print(f"fábrica: sessão {self.sess} · seed da busca {self.seed}")
 
     def learn_update(self, spec, t0):
         """aprende com o TREINO de cada robo (mesmo os que falharam): media de R por familia, filtro, alvo, stop, grid e por HORA do dia"""
@@ -809,7 +835,7 @@ class Factory:
         while time.time() < end and not self.stop: time.sleep(0.05)
 
     def worker(self, slot):
-        rng = random.Random(1000 + slot * 7919 + int(time.time()) % 1000)
+        rng = random.Random(self.seed * 64 + slot)      # deriva da seed da sessao (config.py): trajetoria reproduzivel e diferente a cada sessao
         while not self.stop:
             if self.target_meta > 0 and self.counts["meta"] >= self.target_meta and CFG["min_daily"] >= CFG.get("meta_final", 30.0) - 1e-9 and not self.paused:
                 self.paused = True; self.log(-1, "veredito", f"META ATINGIDA: {self.counts['meta']} robô(s) bateram US${CFG['min_daily']}/dia. Fábrica parada.")
@@ -977,7 +1003,7 @@ class Factory:
         if tab: L += ["", "TABELA POR BANCA (lote, US$/dia, conta final, queda máx %)"] + [f"  banca US${b}: {v}" for b, v in tab.items()]
         L += ["", "ETAPAS DA FABRICA (✔ passou / ✘ reprovou) e o que cada uma mediu"] + [f"  {'✔' if e[1] else '✘'} {e[0]}: {e[2]}" for e in (r.get("etapas") or [])]
         if not r.get("etapas"): L.append("  (detalhes por etapa indisponíveis para este robô; veja o .json)")
-        L += ["", "CRITÉRIOS USADOS NESTA FÁBRICA", "  " + ", ".join(f"{k}={CFG[k]}" for k in ("min_daily", "q_pf", "q_sharpe", "q_trades", "q_months", "q_days", "q_folds", "min_pf", "min_oos_is", "exec_stress", "haircut") if k in CFG),
+        L += ["", "CRITÉRIOS USADOS NESTA FÁBRICA", "  " + ", ".join(f"{k}={CFG[k]}" for k in ("min_daily", "q_pf", "q_sharpe", "q_trades", "q_months", "q_days", "q_folds", "min_pf", "min_oos_is", "exec_stress", "haircut", "tail_max_worst_pct", "tail_max_float_pct") if k in CFG),
               "", "PARAMETROS DO EA (também no arquivo " + nm + ".set)"] + [f"  {k} = {v.split('//')[0].strip()}" for k, v in inputs]
         try: L += ["", "PRÉ-VOO (o que o robô deve fazer no MT5, calculado nos dados reais)"] + self.preflight(r["spec"], {k: v.split("//")[0].strip() for k, v in inputs})
         except Exception as ex: L += ["", "PRÉ-VOO indisponível: " + repr(ex)]
@@ -1051,7 +1077,7 @@ class Factory:
         with self.lock: mine = [h for h in self.holdok if not h.get("carregado")]
         if mine: json.dump(mine, open(os.path.join(d, f"holdout_{self.sess}.json"), "w", encoding="utf-8"), ensure_ascii=False, default=str)
         fin = os.path.join(d, f"aprendizado_{self.sess}.json"); tmp = fin + ".tmp"
-        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, elite_d=elite_d, q_days=nivel, meta_nivel=CFG["min_daily"], gerados=g, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
+        json.dump(dict(L=L, hs=hs, hc=hc, elite=elite, elite_d=elite_d, q_days=nivel, meta_nivel=CFG["min_daily"], gerados=g, seed=self.seed, t=time.strftime("%Y-%m-%d %H:%M:%S")), open(tmp, "w", encoding="utf-8"), default=lambda o: o.item() if hasattr(o, "item") else str(o)); os.replace(tmp, fin)
 
     def mem_loop(self):
         while not self.stop:
@@ -1099,4 +1125,4 @@ class Factory:
         lv = self.learn_view(); cpu = self.cpu_view()
         with self.lock:
             return dict(learn=lv, counts=dict(self.counts), slots=[dict(s) for s in self.slots], hall=list(self.hall)[-30:], holdok=[{k: v for k, v in c.items() if k != "spec"} for c in self.holdok[::-1]], cands=[{k: v for k, v in c.items() if k != "spec"} for c in sorted(self.cands, key=lambda c: (len(c["passed"]), c["rid"]))[-40:][::-1]], events=[e for e in self.events if e["id"] > since], last=self.eid,
-                        cfg=dict(CFG), mem=dict(carregados=self.seen_loaded, total=len(self.seen), repetidos=self.counts["repetidos"]), cpu=cpu, inflight=self.inflight, procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
+                        cfg=dict(CFG), seed=self.seed, mem=dict(carregados=self.seen_loaded, total=len(self.seen), repetidos=self.counts["repetidos"]), cpu=cpu, inflight=self.inflight, procs=self.procs, max_cores=os.cpu_count() or 1, evolve=self.evolve, learn_p=self.learn_p, pace=self.pace, paused=self.paused, target=self.target_meta, uptime=int(time.time() - self.t0), rate=round(self.counts["gerados"] / max(time.time() - self.t0, 1) * 60, 1))
