@@ -64,6 +64,25 @@ MIN_ROBUST_TRADES = 60   # operacoes minimas no estagio ROBUSTEZ
 TAIL_MAX_WORST_PCT = 10.0    # a pior cesta nao pode perder mais que isto (% da banca)
 TAIL_MAX_FLOAT_PCT = 25.0    # o pior flutuante de uma cesta nao pode passar disto (% da banca)
 
+# ------------------------------------------------------------------ juiz final MT5 (PACOTE_VALIDACAO_MT5.md, pre-declarado em 2026-12-21)
+# A fabrica inteira e TRIAGEM. Quem passa em todos os portoes acima ainda e so
+# CANDIDATO: a aprovacao de verdade e o Strategy Tester do MT5 (cada tick
+# baseado em ticks reais da HFM, ano completo), rodado pelo factory/mt5_judge.py
+# dentro do proprio Colab (MT5 via Wine). Portao abaixo: TODOS os itens.
+MT5_GATE_PROFIT_MIN = 0.0      # lucro liquido no ano tem que ser > este valor (US$)
+MT5_GATE_PF_MIN = 1.20         # profit factor minimo no MT5
+MT5_GATE_DD_MAX_PCT = 30.0     # drawdown maximo de equity no MT5 (%)
+MT5_GATE_TRADES_MIN = 100      # operacoes minimas no ano testado
+MT5_GATE_MONTH_MAX_PCT = 50.0  # nenhum mes sozinho pode passar disto (% do lucro total)
+MT5_SYMBOL = "XAUUSD"          # simbolo no servidor HFM (ajuste aqui se a conta usar sufixo, ex.: "XAUUSD.")
+MT5_TIMEFRAME = "M5"           # periodo do teste-juiz
+MT5_FROM = "2026.01.01"        # ano completo (formato do .ini do testador: AAAA.MM.DD)
+MT5_TO = "2026.12.31"
+MT5_DEPOSIT = 1000.0           # deposito do teste-juiz (US$) — o mesmo do pacote de validacao
+MT5_CURRENCY = "USD"
+MT5_LEVERAGE_TXT = "1:100"     # alavancagem do teste-juiz (formato texto do .ini)
+MT5_TEST_TIMEOUT_MIN = 180     # tempo maximo de UM teste no MT5 (ano inteiro em ticks reais pode demorar)
+
 # ------------------------------------------------------------------ motor
 N_AHEAD = 48             # barras M5 a frente na saida por tempo (48 x 5 min = 4h)
 
@@ -79,7 +98,12 @@ def default_cfg():
         min_n_treino=MIN_N_TREINO, min_n_valid=MIN_N_VALID, min_pf=MIN_PF, min_oos_is=MIN_OOS_IS,
         tail_max_worst_pct=TAIL_MAX_WORST_PCT, tail_max_float_pct=TAIL_MAX_FLOAT_PCT,
         spread_ref=SPREAD_REF_USD, commission_001=COMMISSION_USD_PER_001_RT,
-        swap_001_noite=SWAP_USD_PER_001_NIGHT, slippage=SLIPPAGE_USD)
+        swap_001_noite=SWAP_USD_PER_001_NIGHT, slippage=SLIPPAGE_USD,
+        mt5_gate_profit_min=MT5_GATE_PROFIT_MIN, mt5_gate_pf_min=MT5_GATE_PF_MIN,
+        mt5_gate_dd_max_pct=MT5_GATE_DD_MAX_PCT, mt5_gate_trades_min=MT5_GATE_TRADES_MIN,
+        mt5_gate_month_max_pct=MT5_GATE_MONTH_MAX_PCT, mt5_symbol=MT5_SYMBOL,
+        mt5_timeframe=MT5_TIMEFRAME, mt5_from=MT5_FROM, mt5_to=MT5_TO,
+        mt5_deposit=MT5_DEPOSIT, mt5_currency=MT5_CURRENCY, mt5_leverage=MT5_LEVERAGE_TXT)
 
 def new_session_seed():
     """seed aleatoria por sessao: a busca NAO repete a mesma trajetoria a cada sessao
