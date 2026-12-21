@@ -13,6 +13,7 @@ Simulador: vela M1 com caminho O-L-H-C (ou O-H-L-C se a vela fechou de alta), co
 a preco pior, o alvo/stop da cesta sao resolvidos no preco exato (a cesta e linear entre dois preenchimentos). Compilado com numba (muito rapido).
 A fabrica testa milhares de combinacoes: familias de sinal (com e sem indicadores), distancias, lotes, alvo, stop... e passa pelo funil
 TREINO -> ESTRESSE (spread/derrapagem piores) -> VALIDACAO -> TESTE -> HOLDOUT -> META."""
+import config as CF
 import os, json, time, math, threading, random, io, zipfile
 import numpy as np, pandas as pd
 from functools import lru_cache
@@ -282,7 +283,7 @@ def rodar_ciclos(o, h, l, c, sp, U, sig, anc, X0, X1, X2, RG, HR, lo, hi, P, res
 # ------------------------------------------------------------------ especificacao e estatisticas
 def P_of(D, spec, stress=1.0):
     g = spec["lad"]; return np.array([g["mode"], g["N"], 0, g["d1"], g["ds"], g["gr"], g["lot0"], g["linc"], g["lmul"], g["lotmax"], g["tp"], g["sl"], g["mb"], g["rebar"], g["cool"], D.info["contrato"],
-                                      (D.info["point"] * g.get("slip", 3)) * (2.0 if stress > 1 else 1.0), 1.5 if stress > 1 else 1.0, g.get("side", 0), g.get("comm", 0.0), 0.0, g.get("pexp", 0), g.get("hfim", 0), 1.0 if g.get("fimp") else 0.0, D.info["point"]], np.float64)
+                                      (D.info["point"] * g.get("slip", round(CF.SLIPPAGE_USD / D.info["point"]) if D.simbolo == "XAUUSD" else 3)) * (2.0 if stress > 1 else 1.0), 1.5 if stress > 1 else 1.0, g.get("side", 0), g.get("comm", CF.COMMISSION_USD_PER_001_RT * 100.0), 0.0, g.get("pexp", 0), g.get("hfim", 0), 1.0 if g.get("fimp") else 0.0, D.info["point"]], np.float64)
 
 def U_of(D, spec):
     return np.full(D.n, D.info["point"]) if spec["lad"]["un"] == 0 else D.atr60
