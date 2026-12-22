@@ -36,6 +36,17 @@ no codigo, nada e impresso no log; o .ini que carrega a senha e apagado ao fim
 de cada execucao. Sem as credenciais, o modulo para e diz exatamente o que
 falta — ele NAO inventa conta.
 
+FILA OFICIAL (julgar_aprovados): finalistas da fabrica primeiro
+(factory/aprovados/*.zip) e, desde 2026-12-21 (ordem do Felipe), quem
+passou no HOLDOUT vai DIRETO para o MT5 (factory/aprovados/holdout/*.zip,
+melhores primeiro) — cada veredito grava a etapa_origem ("finalista" ou
+"holdout"). O portao inclui a meta flexivel: lucro medio >= US$10 por dia
+de calendario do periodo e >= 60% dos meses positivos, alem dos itens
+classicos. Robos com lucro medio mensal >= 30% do deposito mas
+assertividade < 70% entram no REFINO (factory/mt5_refino.py): ate 3
+tentativas de afinacao mirando 70-80% de meses positivos; falhou nas 3,
+REFINO_DESCARTADO e nunca volta para a fila.
+
 MODO DIAGNOSTICO (julgar_diagnostico): para nao esperar um finalista
 completo do funil, julga os quase-finalistas guardados — quem passou no
 HOLDOUT (factory/aprovados/holdout/*.zip) e depois os da ROBUSTEZ
@@ -102,6 +113,7 @@ APROVADOS_DIR = os.path.join(HERE, "aprovados")
 VERDICTS_LOG = os.path.join(APROVADOS_DIR, "mt5_verdicts.jsonl")
 STATUS_LOG = os.path.join(APROVADOS_DIR, "mt5_status.json")
 DIAG_LOG = os.path.join(APROVADOS_DIR, "mt5_diagnostico.jsonl")
+REFINOS_LOG = os.path.join(APROVADOS_DIR, "mt5_refinos.jsonl")   # tentativas de afinacao (factory/mt5_refino.py)
 HOLDOUT_DIR = os.path.join(APROVADOS_DIR, "holdout")
 REPORTS_DIR = os.path.join(APROVADOS_DIR, "mt5_reports")
 DISPLAY = ":99"
@@ -501,9 +513,42 @@ def parse_report(path):
     maior_mes_pct = None
     if por_mes and lucro and lucro > 0:
         maior_mes_pct = max(por_mes.values()) / lucro * 100.0
+    # assertividade mensal: % dos meses COM operacao fechada que fecharam > 0
+    meses_pos_pct = None
+    if por_mes:
+        meses_pos_pct = round(100.0 * sum(1 for v in por_mes.values() if v > 0) / len(por_mes), 1)
+    # lucro medio por dia: ESCOLHA DOCUMENTADA — dias de CALENDARIO do
+    # periodo do teste, lidos do proprio relatorio (o cabecalho traz
+    # "Period: M5 (AAAA.MM.DD - AAAA.MM.DD)"); se o relatorio nao trouxer,
+    # cai para o periodo da config e, por ultimo, para os meses das
+    # operacoes. (Dias de calendario, nao dias uteis: e a regua mais
+    # conservadora para o piso de US$/dia da meta flexivel.)
+    dias_periodo = None
+    mp = re.search(r"\((\d{4})\.(\d{2})\.(\d{2})\s*-\s*(\d{4})\.(\d{2})\.(\d{2})\)", texto)
+    try:
+        if mp:
+            d0 = datetime(int(mp.group(1)), int(mp.group(2)), int(mp.group(3)))
+            d1 = datetime(int(mp.group(4)), int(mp.group(5)), int(mp.group(6)))
+        else:
+            f0 = str(CFG["mt5_from"]).split("."); f1 = str(CFG["mt5_to"]).split(".")
+            d0 = datetime(int(f0[0]), int(f0[1]), int(f0[2])); d1 = datetime(int(f1[0]), int(f1[1]), int(f1[2]))
+        dias_periodo = (d1 - d0).days + 1
+    except Exception:
+        if por_mes:
+            chaves = sorted(por_mes)
+            a = chaves[0].split("."); b = chaves[-1].split(".")
+            try:
+                d0 = datetime(int(a[0]), int(a[1]), 1)
+                d1 = datetime(int(b[0]) + (1 if int(b[1]) == 12 else 0), 1 if int(b[1]) == 12 else int(b[1]) + 1, 1) - __import__("datetime").timedelta(days=1)
+                dias_periodo = (d1 - d0).days + 1
+            except Exception:
+                dias_periodo = None
+    lucro_dia_medio = round(lucro / dias_periodo, 3) if (lucro is not None and dias_periodo) else None
     return dict(lucro=lucro, pf=pf, dd_pct=dd_pct,
                 trades=int(trades) if trades else None,
                 maior_mes_pct=maior_mes_pct,
+                meses_pos_pct=meses_pos_pct, n_meses=len(por_mes),
+                dias_periodo=dias_periodo, lucro_dia_medio=lucro_dia_medio,
                 por_mes={k: round(v, 2) for k, v in sorted(por_mes.items())})
 
 
@@ -522,6 +567,12 @@ def apply_gate(m):
     itens["concentracao_mensal"] = (m["maior_mes_pct"] is not None and m["maior_mes_pct"] <= float(CFG["mt5_gate_month_max_pct"]),
                                     "maior mes " + (("%.1f%%" % m["maior_mes_pct"]) if m["maior_mes_pct"] is not None else "nao medido") +
                                     " do lucro (exige <= " + str(CFG["mt5_gate_month_max_pct"]) + "%)")
+    itens["lucro_dia_medio"] = (m.get("lucro_dia_medio") is not None and m["lucro_dia_medio"] >= float(CFG["mt5_gate_dia_min"]),
+                                "lucro/dia " + str(m.get("lucro_dia_medio")) + " (exige >= " + str(CFG["mt5_gate_dia_min"]) +
+                                " US$/dia de calendario — meta flexivel)")
+    itens["meses_positivos"] = (m.get("meses_pos_pct") is not None and m["meses_pos_pct"] >= float(CFG["mt5_gate_meses_pos_min_pct"]),
+                                "meses+ " + (("%.1f%%" % m["meses_pos_pct"]) if m.get("meses_pos_pct") is not None else "nao medido") +
+                                " (exige >= " + str(CFG["mt5_gate_meses_pos_min_pct"]) + "% — assertividade da meta flexivel)")
     aprov = all(ok for ok, _d in itens.values())
     return aprov, {k: {"passou": bool(ok), "detalhe": d} for k, (ok, d) in itens.items()}
 
@@ -544,9 +595,23 @@ def _already_judged():
         for linha in open(VERDICTS_LOG, encoding="utf-8"):
             try: r = json.loads(linha)
             except Exception: continue
-            if r.get("veredito") in ("APROVADO_MT5", "REPROVADO_MT5") and r.get("sha256"):
+            if r.get("veredito") in ("APROVADO_MT5", "REPROVADO_MT5", "REFINO_DESCARTADO") and r.get("sha256"):
                 feitos[r["sha256"]] = r["veredito"]
     return feitos
+
+
+def _refino_descartados():
+    """hashes de robos descartados apos 3 tentativas de refino
+    (mt5_refinos.jsonl, gravado por factory/mt5_refino.py): NUNCA voltam
+    para a fila do juiz."""
+    out = set()
+    if os.path.exists(REFINOS_LOG):
+        for linha in open(REFINOS_LOG, encoding="utf-8"):
+            try: r = json.loads(linha)
+            except Exception: continue
+            if r.get("resultado") == "REFINO_DESCARTADO" and r.get("sha256"):
+                out.add(r["sha256"])
+    return out
 
 
 # ================================================================== status p/ o painel
@@ -569,17 +634,18 @@ def _diag_records():
 
 
 def _queue_count():
-    """zips aprovados pela fabrica ainda sem veredito final do MT5
-    (ERRO_MT5 nao conta como julgado: pode ser julgado de novo)"""
-    feitos = _already_judged()
+    """candidatos oficiais ainda sem veredito final do MT5: finalistas da
+    pasta principal + quem passou no HOLDOUT (subpasta), menos os ja
+    julgados e os descartados no refino (ERRO_MT5 nao conta como julgado:
+    pode ser julgado de novo)"""
+    feitos = _already_judged(); desc = _refino_descartados()
     n = 0
-    if os.path.isdir(APROVADOS_DIR):
-        for z in os.listdir(APROVADOS_DIR):
-            if z.endswith(".zip") and _sha256(os.path.join(APROVADOS_DIR, z)) not in feitos: n += 1
+    for c in _official_candidates():
+        if c["sha"] not in feitos and c["sha"] not in desc: n += 1
     return n
 
 
-def _set_status(estado, robo_atual=None, etapa=None):
+def _set_status(estado, robo_atual=None, etapa=None, extra=None):
     """mantem factory/aprovados/mt5_status.json atualizado para o painel
     (server.py le o arquivo a cada atualizacao e mostra o cartao do juiz).
     NUNCA pode quebrar o julgamento: qualquer falha aqui e engolida."""
@@ -602,6 +668,7 @@ def _set_status(estado, robo_atual=None, etapa=None):
                   reprovados_mt5=sum(1 for r in recs if r.get("veredito") == "REPROVADO_MT5"),
                   erros_mt5=sum(1 for r in recs if r.get("veredito") == "ERRO_MT5"),
                   ultimo_veredito=ult, ultimo_diagnostico=udiag)
+        if extra: st.update(extra)
         os.makedirs(APROVADOS_DIR, exist_ok=True)
         tmp = STATUS_LOG + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f: json.dump(st, f, ensure_ascii=False)
@@ -650,7 +717,8 @@ def judge_candidate(cand, sec, diagnostico=None):
     e nunca conta como aprovacao; e so a prova de fumaca da maquina."""
     nome = cand["nome"]
     rec = dict(ts=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), robo=nome,
-               origem=cand.get("origem"), sha256=_sha256(cand["origem"]) if cand.get("origem") else None,
+               origem=cand.get("origem"), etapa_origem=diagnostico or cand.get("etapa_origem"),
+               sha256=_sha256(cand["origem"]) if cand.get("origem") else None,
                simbolo=CFG["mt5_symbol"], timeframe=CFG["mt5_timeframe"],
                periodo=str(CFG["mt5_from"]) + " a " + str(CFG["mt5_to"]),
                deposito=CFG["mt5_deposit"], alavancagem=CFG["mt5_leverage"],
@@ -711,6 +779,50 @@ def _judge_approved_locked():
         raise
 
 
+def _zip_info(zpath):
+    """le o .json de dentro do zip da fabrica: devolve (daily US$/dia
+    registrado, hash da spec) — usados para ordenar a fila e deduplicar."""
+    daily, spec_hash = 0.0, None
+    try:
+        with zipfile.ZipFile(zpath) as z:
+            for n in z.namelist():
+                if n.endswith(".json") and "/" not in n:
+                    r = json.loads(z.read(n).decode("utf-8", "ignore"))
+                    d = r.get("daily")
+                    if isinstance(d, (int, float)): daily = float(d)
+                    if isinstance(r.get("spec"), dict):
+                        spec_hash = hashlib.sha256(json.dumps(r["spec"], sort_keys=True, default=str).encode("utf-8")).hexdigest()
+                    break
+    except Exception:
+        pass
+    return daily, spec_hash
+
+
+def _official_candidates():
+    """a fila OFICIAL do juiz, em ordem de julgamento:
+    1) FINALISTAS: factory/aprovados/*.zip — passaram no funil inteiro da
+       fabrica (etapa_origem="finalista");
+    2) HOLDOUT: factory/aprovados/holdout/*.zip — quem passou no HOLDOUT
+       vai DIRETO para o MT5 (Felipe, 2026-12-21), melhores primeiro pelo
+       US$/dia registrado dentro do zip (etapa_origem="holdout").
+    Devolve [{zip, etapa_origem, daily, sha}]."""
+    out = []
+    if os.path.isdir(APROVADOS_DIR):
+        for f in sorted(os.listdir(APROVADOS_DIR)):
+            if f.endswith(".zip"):
+                zp = os.path.join(APROVADOS_DIR, f)
+                out.append(dict(zip=zp, etapa_origem="finalista", daily=0.0, sha=_sha256(zp)))
+    if os.path.isdir(HOLDOUT_DIR):
+        linha = []
+        for f in os.listdir(HOLDOUT_DIR):
+            if f.endswith(".zip"):
+                zp = os.path.join(HOLDOUT_DIR, f)
+                daily, _sh = _zip_info(zp)
+                linha.append(dict(zip=zp, etapa_origem="holdout", daily=daily, sha=_sha256(zp)))
+        out.extend(sorted(linha, key=lambda c: (-c["daily"], os.path.basename(c["zip"]))))
+    return out
+
+
 def _judge_approved_run():
     prepare_environment()
     try:
@@ -720,21 +832,32 @@ def _judge_approved_run():
         print(str(e)); return []
     warmup_login(sec)
     _set_status("aguardando")
-    feitos = _already_judged()
-    zips = sorted(f for f in os.listdir(APROVADOS_DIR) if f.endswith(".zip")) if os.path.isdir(APROVADOS_DIR) else []
-    if not zips:
-        log("nenhum robo aprovado pela fabrica aguardando o juiz (pasta factory/aprovados sem .zip).")
+    feitos = _already_judged(); desc = _refino_descartados()
+    cands = _official_candidates()
+    if not cands:
+        log("nenhum candidato aguardando o juiz (sem .zip em factory/aprovados nem em factory/aprovados/holdout).")
         _set_status("aguardando")
         return []
     resultados = []
-    for z in zips:
-        caminho = os.path.join(APROVADOS_DIR, z)
-        sha = _sha256(caminho)
-        if sha in feitos:
-            log(z + ": ja julgado (" + feitos[sha] + ") — pulando. Quem ja foi julgado nao e re-julgado com a mesma regua.")
+    for c in cands:
+        z = os.path.basename(c["zip"])
+        if c["sha"] in desc:
+            log(z + ": descartado apos 3 tentativas de refino — nunca volta para a fila.")
             continue
-        log("julgando " + z + " ...")
-        resultados.append(judge_candidate(stage_zip(caminho), sec))
+        if c["sha"] in feitos:
+            log(z + ": ja julgado (" + feitos[c["sha"]] + ") — pulando. Quem ja foi julgado nao e re-julgado com a mesma regua.")
+            continue
+        log("julgando " + z + " (origem: " + c["etapa_origem"] + ") ...")
+        cand = stage_zip(c["zip"]); cand["etapa_origem"] = c["etapa_origem"]
+        rec = judge_candidate(cand, sec)
+        resultados.append(rec)
+        feitos[c["sha"]] = rec.get("veredito")
+        try:                                   # refino (afinar): so dispara no gatilho de config; nunca quebra o julgamento
+            import mt5_refino
+            r2 = mt5_refino.talvez_afinar(rec, cand, sec)
+            if r2: resultados.append(r2)
+        except Exception as e:
+            log("refino de " + str(rec.get("robo")) + " falhou (o veredito oficial fica valendo): " + str(e))
     save_prefix()          # guarda tambem o estado logado/historico baixado para a proxima sessao
     _set_status("aguardando")
     return resultados
@@ -750,21 +873,6 @@ def _diag_candidates():
        passar na robustez (o .json irmao traz o veredito da fabrica).
     Dentro de cada grupo, maior US$/dia (o daily do relatorio dentro do zip)
     primeiro. Devolve [{zip, etapa, daily, sha, spec_hash}]."""
-    def info_de(zpath):
-        daily, spec_hash = 0.0, None
-        try:
-            with zipfile.ZipFile(zpath) as z:
-                for n in z.namelist():
-                    if n.endswith(".json") and "/" not in n:
-                        r = json.loads(z.read(n).decode("utf-8", "ignore"))
-                        d = r.get("daily")
-                        if isinstance(d, (int, float)): daily = float(d)
-                        if isinstance(r.get("spec"), dict):
-                            spec_hash = hashlib.sha256(json.dumps(r["spec"], sort_keys=True, default=str).encode("utf-8")).hexdigest()
-                        break
-        except Exception:
-            pass
-        return daily, spec_hash
     grupos = []
     if os.path.isdir(HOLDOUT_DIR):
         grupos.append(("holdout", [os.path.join(HOLDOUT_DIR, f) for f in os.listdir(HOLDOUT_DIR) if f.endswith(".zip")]))
@@ -775,7 +883,7 @@ def _diag_candidates():
     for etapa, zips in grupos:
         linha = []
         for zp in zips:
-            daily, spec_hash = info_de(zp)
+            daily, spec_hash = _zip_info(zp)
             linha.append(dict(zip=zp, etapa=etapa, daily=daily, sha=_sha256(zp), spec_hash=spec_hash))
         out.extend(sorted(linha, key=lambda c: (-c["daily"], os.path.basename(c["zip"]))))
     return out
