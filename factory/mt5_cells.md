@@ -109,3 +109,28 @@ for r in resultados:
           '| validacao: lucro', r.get('lucro'), 'PF', r.get('pf'), 'DD', r.get('dd_pct'), 'trades', r.get('trades'))
 print('candidatos do otimizador ficam em factory/aprovados/mt5_otimizados.jsonl (a celula 5 salva junto).')
 ```
+
+---
+
+## Célula 14 — Diagnóstico MT5 (testa os melhores do Holdout/Robustez)
+
+```python
+#@title 14) Diagnóstico MT5 (testa os melhores do Holdout/Robustez) { display-mode: "form" }
+# MODO DIAGNOSTICO (teste de fumaca): roda no Strategy Tester os
+# quase-finalistas que a fabrica ja guardou — quem passou no HOLDOUT
+# primeiro, depois os da ROBUSTEZ (os 3 melhores) — pelo MESMO pipeline
+# do juiz, para provar a maquina inteira sem esperar um finalista
+# completo do funil. Os vereditos vao para
+# factory/aprovados/mt5_diagnostico.jsonl com diagnostico=true: NAO sao
+# aprovacao, NAO entram em mt5_verdicts.jsonl e nao contam em numero
+# nenhum do painel/funil. Precisa: celula 9 rodada (MT5 instalado) e os
+# Secrets MT5_* da demo HFM. Um juiz por vez: nao rode junto com a
+# celula 10/12 julgando.
+import os, sys, importlib
+ROOT = globals().get('ROOT') or '/content/NEW-BOT'; FAC = ROOT + '/factory'
+sys.path.insert(0, FAC)
+import mt5_judge; importlib.reload(mt5_judge)
+resultados = mt5_judge.julgar_diagnostico(3)
+for r in resultados:
+    print(r['robo'], '->', r['veredito'], '(diagnóstico — não é aprovação)')
+```
