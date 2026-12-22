@@ -51,7 +51,15 @@ MIN_OOS_IS = 0.25        # razao minima validacao/treino
 MIN_N_TREINO = 120       # operacoes minimas no treino (funil)
 MIN_N_VALID = 60         # operacoes minimas na validacao (funil)
 MIN_DAILY = 2.0          # US$/dia minimo (nivel inicial da escada da meta)
-META_FINAL = 30.0        # US$/dia da meta final
+# META FLEXIVEL (Felipe, 2026-12-21): a meta diaria NAO e mais um numero exato.
+# Bate a meta quem lucra em media >= META_DIA_MIN_USD/dia (a faixa util e
+# US$10-30/dia), tem >= MESES_POS_MIN_PCT% dos meses positivos e fecha o
+# periodo no positivo. META_DIA_ALVO_USD e o alvo "cheio" que a escada e o
+# painel continuam exibindo como referencia (o antigo META_DIARIA_USD).
+META_DIA_MIN_USD = 10.0     # piso da meta flexivel: lucro medio minimo (US$/dia, ja com o desconto conservador)
+META_DIA_ALVO_USD = 30.0    # alvo exibido (escada/painel) — a meta "cheia" de US$30/dia
+MESES_POS_MIN_PCT = 60.0    # assertividade mensal minima da meta flexivel (% de meses positivos; faixa pedida: 60-80%)
+META_FINAL = META_DIA_ALVO_USD   # teto da escada automatica da meta (= META_DIA_ALVO_USD)
 META_AUTO = 1            # escada automatica da meta ligada
 MIN_SAVE_DAILY = 1.0     # US$/dia minimo para salvar como "vale usar"
 MAX_SAVE_DD = 30.0       # drawdown maximo (%) ja com DD_MULT para salvar
@@ -74,6 +82,8 @@ MT5_GATE_PF_MIN = 1.20         # profit factor minimo no MT5
 MT5_GATE_DD_MAX_PCT = 30.0     # drawdown maximo de equity no MT5 (%)
 MT5_GATE_TRADES_MIN = 100      # operacoes minimas no ano testado
 MT5_GATE_MONTH_MAX_PCT = 50.0  # nenhum mes sozinho pode passar disto (% do lucro total)
+MT5_GATE_DIA_MIN_USD = 10.0        # lucro medio por DIA DE CALENDARIO do periodo testado >= isto (US$/dia) — meta flexivel no MT5
+MT5_GATE_MESES_POS_MIN_PCT = 60.0  # assertividade: % de meses (com operacao fechada) positivos >= isto
 MT5_SYMBOL = "XAUUSD"          # simbolo no servidor HFM (ajuste aqui se a conta usar sufixo, ex.: "XAUUSD.")
 MT5_TIMEFRAME = "M5"           # periodo do teste-juiz
 MT5_FROM = "2026.01.01"        # ano completo (formato do .ini do testador: AAAA.MM.DD)
@@ -112,6 +122,7 @@ def default_cfg():
         q_days=Q_DAYS, q_step=Q_STEP, q_auto=Q_AUTO, q_folds=Q_FOLDS,
         min_save_daily=MIN_SAVE_DAILY, max_save_dd=MAX_SAVE_DD, start=START, bank=BANK, banks=list(BANKS),
         lots=list(LOTS), leverage=LEVERAGE, max_dd=MAX_DD, min_daily=MIN_DAILY, meta_final=META_FINAL,
+        meta_dia_min=META_DIA_MIN_USD, meta_dia_alvo=META_DIA_ALVO_USD, meses_pos_min_pct=MESES_POS_MIN_PCT,
         meta_auto=META_AUTO, min_robust_daily=MIN_ROBUST_DAILY, min_robust_trades=MIN_ROBUST_TRADES,
         min_n_treino=MIN_N_TREINO, min_n_valid=MIN_N_VALID, min_pf=MIN_PF, min_oos_is=MIN_OOS_IS,
         tail_max_worst_pct=TAIL_MAX_WORST_PCT, tail_max_float_pct=TAIL_MAX_FLOAT_PCT,
@@ -119,7 +130,9 @@ def default_cfg():
         swap_001_noite=SWAP_USD_PER_001_NIGHT, slippage=SLIPPAGE_USD,
         mt5_gate_profit_min=MT5_GATE_PROFIT_MIN, mt5_gate_pf_min=MT5_GATE_PF_MIN,
         mt5_gate_dd_max_pct=MT5_GATE_DD_MAX_PCT, mt5_gate_trades_min=MT5_GATE_TRADES_MIN,
-        mt5_gate_month_max_pct=MT5_GATE_MONTH_MAX_PCT, mt5_symbol=MT5_SYMBOL,
+        mt5_gate_month_max_pct=MT5_GATE_MONTH_MAX_PCT,
+        mt5_gate_dia_min=MT5_GATE_DIA_MIN_USD, mt5_gate_meses_pos_min_pct=MT5_GATE_MESES_POS_MIN_PCT,
+        mt5_symbol=MT5_SYMBOL,
         mt5_timeframe=MT5_TIMEFRAME, mt5_from=MT5_FROM, mt5_to=MT5_TO,
         mt5_deposit=MT5_DEPOSIT, mt5_currency=MT5_CURRENCY, mt5_leverage=MT5_LEVERAGE_TXT,
         mt5_opt_from=MT5_OPT_FROM, mt5_opt_to=MT5_OPT_TO,

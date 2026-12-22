@@ -557,7 +557,7 @@ def evaluate_grid(spec, rng, improve=True):
     checks.append(("lucro mínimo", fa["daily"] >= CFG["min_robust_daily"] and fa["trades"] >= CFG["min_robust_trades"], f"US${fa['daily']}/dia · {fa['trades']} cestas (mín US${CFG['min_robust_daily']}/dia e {CFG['min_robust_trades']})"))
     ok = all(c[1] for c in checks); st.append(("ROBUSTEZ", ok, " · ".join(f"{n}: {'✔' if k else '✘'} {tx}" for n, k, tx in checks), dict(checks=checks)))
     if not ok: return st, spec, "descartado: falhou na robustez"
-    tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
+    tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = meta_flex_ok(bestb, hc); spec = dict(spec, lot=lot)
     accT = account(spec, *d.bounds["TESTE"], bestb["bank"], bestb["lot"]); vale = bool(bestb["daily"] * hc >= CFG["min_save_daily"] and not accT["ruined"] and accT["final"] > 1.05 * bestb["bank"] and accT["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["dstat"]["pos"] > 1.5 * bestb["dstat"]["neg"])
     vale = vale and q_ok; ok = ok and q_ok
     tk_ok, tk, tbar = tick_gate(spec); vale = vale and tk_ok; ok = ok and tk_ok and vale
@@ -569,7 +569,7 @@ def evaluate_grid(spec, rng, improve=True):
         if not t_ok: return st, spec, "descartado: trava de cauda (grade/martingale)"
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
     st.append(("HOLDOUT", ho_ok, ho["txt"], dict(final=ho["final"], trades=ho["trades"], maxdd=ho["maxdd"])))
-    st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta US${CFG['min_daily']}) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
+    st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta flexível: ≥US${CFG.get('meta_dia_min', 10):g}/dia, meses+ ≥{CFG.get('meses_pos_min_pct', 60):g}% e líquido+ — robô: US${round(bestb['daily'] * hc, 2)}/dia, meses+ {bestb.get('meses_pos_pct', '?')}%) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
     return st, spec, ("APROVADO NA FÁBRICA: bateu a meta — aguardando MT5" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
 
 # ------------------------------------------------------------------ testes estilo StrategyQuant (Monte Carlo, walk-forward, holdout)
@@ -671,14 +671,14 @@ def evaluate(spec, rng, improve=True):
     checks.append(("lucro mínimo", fa0["daily"] >= CFG["min_robust_daily"] and fa0["trades"] >= CFG["min_robust_trades"], f"US${fa0['daily']}/dia · {fa0['trades']} trades"))
     ok = all(c[1] for c in checks); st.append(("ROBUSTEZ", ok, " · ".join(f"{n}: {'✔' if k else '✘'} {t}" for n, k, t in checks), dict(checks=checks)))
     if not ok: return st, spec, "descartado: falhou na robustez"
-    tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = bestb["daily"] * hc >= CFG["min_daily"]; spec = dict(spec, lot=lot)
+    tab, bestb = bank_table(spec, 0, d.dev); hc = CFG["haircut"]; ok = meta_flex_ok(bestb, hc); spec = dict(spec, lot=lot)
     accT = account(spec, *d.bounds["TESTE"], bestb["bank"], bestb["lot"]); vale = bool(bestb["daily"] * hc >= CFG["min_save_daily"] and not accT["ruined"] and accT["final"] > 1.05 * bestb["bank"] and accT["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["maxdd"] * CFG["dd_mult"] <= CFG["max_save_dd"] and bestb["dstat"]["pos"] > 1.5 * bestb["dstat"]["neg"])
     vale = vale and q_ok; ok = ok and q_ok
     tk_ok, tk, tbar = tick_gate(spec); vale = vale and tk_ok; ok = ok and tk_ok and vale
     st.append(("TICKS REAIS", tk_ok, f"{tk['n']} cestas nos ticks reais (16/11-10/12): {tk['pnl']:+.1f} US$ (velas deram {tbar:+.1f}) | pior flutuante US${tk['worst']}" if tbar is not None else f"{tk['n']} trades nos ticks reais: {tk['pnl']:+.1f} US$ | pior flutuante US${tk['worst']}", dict(tk)))
     ho_ok, ho = holdout_gate(spec, bestb["bank"], bestb["lot"]); vale = vale and ho_ok; ok = ok and ho_ok
     st.append(("HOLDOUT", ho_ok, ho["txt"], dict(final=ho["final"], trades=ho["trades"], maxdd=ho["maxdd"])))
-    st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta US${CFG['min_daily']}) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
+    st.append(("META DIÁRIA", ok, " | ".join(f"US${b}: lote {r['lot']} → US${round(r['daily'] * hc, 2)}/dia (estimativa conservadora: simulação ×{hc})" for b, r in tab.items()) + f" (meta flexível: ≥US${CFG.get('meta_dia_min', 10):g}/dia, meses+ ≥{CFG.get('meses_pos_min_pct', 60):g}% e líquido+ — robô: US${round(bestb['daily'] * hc, 2)}/dia, meses+ {bestb.get('meses_pos_pct', '?')}%) | dias com trade: {bestb['dstat']['pos']} ganhos, {bestb['dstat']['neg']} perdas, {bestb['dstat']['flat']} no 0x0 · melhor dia US${bestb['dstat']['best']}, pior US${bestb['dstat']['worst']}", dict(bestb, vale=vale, daily=round(bestb["daily"] * hc, 3), final=round(bestb["bank"] + (bestb["final"] - bestb["bank"]) * hc, 2), teste=[accT["final"], accT["maxdd"]], tabela={str(b): [r['lot'], round(r['daily'] * hc, 3), round(b + (r['final'] - b) * hc, 2), round(r['maxdd'] * CFG['dd_mult'], 1)] for b, r in tab.items()})))
     return st, spec, ("APROVADO NA FÁBRICA: bateu a meta — aguardando MT5" if ok else ("robusto e vale usar (abaixo da meta)" if vale else "robusto, mas fraco: não salvo"))
 
 
@@ -694,9 +694,37 @@ def _dstat(eq, start):
 
 def _margin(lot, units, i): return lot * 100 * units * data().O[i] / CFG["leverage"]
 
+def _mstat(eq, start):
+    """assertividade mensal da curva de saldo: % de meses com lucro > 0 e o
+    numero de meses. O lucro de cada mes e o saldo no fim dele menos o saldo
+    no fim do mes anterior (o primeiro mes mede contra o saldo inicial)."""
+    d = data(); last = {}; ordem = []
+    for i, v in eq:
+        k = (d.idx[int(i)].year, d.idx[int(i)].month)
+        if k not in last: ordem.append(k)
+        last[k] = v
+    pn = []; prev = start
+    for k in ordem: pn.append(last[k] - prev); prev = last[k]
+    if not pn: return 0.0, 0
+    return round(100.0 * sum(1 for p in pn if p > 0) / len(pn), 1), len(pn)
+
 def _fin(bal, start, lo, hi, eq, n, ruined, reached, mdd, worst, lot):
     d = data(); days = max((d.idx[min(hi, d.n) - 1] - d.idx[lo]).days, 1); step = max(1, len(eq) // 120); eqd = [round(v, 2) for _, v in eq[::step]] + [round(eq[-1][1], 2)]
-    return dict(final=round(bal, 2), trades=n, ruined=ruined, doubled=reached, daily=round((bal - start) / days, 3), eq=eqd, days=days, maxdd=round(mdd, 1), worst_float=round(worst, 2), lot=lot, bank=start, dstat=_dstat(eq, start))
+    mp, nm = _mstat(eq, start)
+    return dict(final=round(bal, 2), trades=n, ruined=ruined, doubled=reached, daily=round((bal - start) / days, 3), eq=eqd, days=days, maxdd=round(mdd, 1), worst_float=round(worst, 2), lot=lot, bank=start, dstat=_dstat(eq, start), meses_pos_pct=mp, n_meses=nm)
+
+def meta_flex_ok(bestb, hc):
+    """META FLEXIVEL (Felipe, 2026-12-21): substitui o numero exato de US$/dia.
+    Bate a meta quem, na melhor banca da tabela (ja com o desconto
+    conservador `hc`): lucra em media >= CFG['meta_dia_min'] (US$10/dia — a
+    faixa util e US$10-30/dia), tem >= CFG['meses_pos_min_pct']% dos meses
+    positivos (60%) e fecha o periodo com resultado liquido positivo.
+    O alvo cheio (meta_dia_alvo = US$30/dia) continua existindo so como
+    referencia exibida pela escada/painel — nao e mais o corte."""
+    daily = float(bestb.get("daily") or 0) * hc
+    meses = float(bestb.get("meses_pos_pct") or 0)
+    liquido = float(bestb.get("final") or 0) - float(bestb.get("bank") or 0)
+    return daily >= float(CFG.get("meta_dia_min", 10.0)) and meses >= float(CFG.get("meses_pos_min_pct", 60.0)) and liquido > 0
 
 def account(spec, lo, hi, start=None, lot=0.01, seq=None):
     d = data(); start = start or CFG["bank"]
