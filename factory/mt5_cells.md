@@ -38,9 +38,10 @@ mt5_judge.preparar()
 
 ```python
 #@title 10) Juiz final MT5: julgar os aprovados da fábrica { display-mode: "form" }
-# Pega os robôs que passaram em TODAS as etapas da fábrica (a penúltima etapa
-# do funil) e roda cada um no Strategy Tester: XAUUSD M5, cada tick baseado
-# em ticks reais, ano completo, depósito e portão de factory/config.py.
+# Pega os candidatos da fila oficial — os que passaram em TODAS as etapas
+# da fábrica e, logo atrás, quem passou no HOLDOUT (vai direto para o MT5)
+# — e roda cada um no Strategy Tester: XAUUSD M5, cada tick baseado em
+# ticks reais, ano completo, depósito e portão de factory/config.py.
 # Quem já tem veredito NÃO é julgado de novo. Pode levar muitos minutos por
 # robô (ano inteiro em ticks reais) — deixe rodando.
 import os, sys, importlib
@@ -72,9 +73,16 @@ mt5_judge.mostrar_vereditos()
 
 - **APROVADO_MT5** — passou em TODOS os itens do portão pré-declarado
   (`factory/config.py`, seção MT5_*): lucro > 0, PF ≥ 1,20, DD ≤ 30%,
-  ≥ 100 operações e nenhum mês com mais de 50% do lucro. **Só esse robô
-  conta como aprovado de verdade** — e o próximo passo dele é 4–8 semanas
-  em conta demo (PACOTE_VALIDACAO_MT5.md), não conta real.
+  ≥ 100 operações, nenhum mês com mais de 50% do lucro, lucro médio
+  ≥ US$ 10/dia de calendário e ≥ 60% dos meses positivos (a meta
+  flexível). **Só esse robô conta como aprovado de verdade** — e o
+  próximo passo dele é 4–8 semanas em conta demo
+  (PACOTE_VALIDACAO_MT5.md), não conta real.
+- **REFINO** — robô com lucro médio mensal ≥ 30% do depósito mas
+  assertividade < 70% ganha até 3 tentativas de afinacao no MT5
+  (`factory/mt5_refino.py`) mirando 70–80% de meses positivos: vira
+  `APROVADO_MT5` refinado (zip novo com o `.set` afinado) ou, falhando
+  nas 3, `REFINO_DESCARTADO` — e nunca volta para a fila.
 - **REPROVADO_MT5** — reprovou em algum item do portão. Não se re-roda com
   o `.set` "ajeitado" até passar: isso é overfitting manual.
 - **ERRO_MT5** — o teste nem aconteceu (compilação com erro, login que não
