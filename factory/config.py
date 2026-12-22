@@ -111,6 +111,19 @@ MT5_OPT_VALIDAR_TOP = 5            # quantos dos melhores passes vao para a vali
 MT5_OPT_CRITERION = 5              # criterio da otimizacao genetica: 5 = Sharpe max (0=saldo, 1=PF, 2=payoff, 3=DD min, 4=recovery, 6=custom)
 MT5_OPT_TIMEOUT_MIN = 240          # tempo maximo da rodada de otimizacao inteira
 
+# ------------------------------------------------------------------ refino ("afinar") no MT5 (factory/mt5_refino.py)
+# Robo que no teste oficial do juiz rende em media >= MT5_REFINO_MIN_MES_PCT%
+# do deposito POR MES, mas tem assertividade (meses positivos) abaixo do
+# alvo, NAO e aprovado nem descartado de cara: ganha ate
+# MT5_REFINO_TENTATIVAS tentativas de afinacao (otimizacao estreita em
+# volta dos parametros atuais, validada no mesmo periodo pelo portao do
+# juiz) mirando a faixa de 70-80% de meses positivos. Alcancou o alvo
+# mantendo o lucro/mes e o portao -> APROVADO_MT5 refinado. Falhou nas 3
+# -> REFINO_DESCARTADO, nunca volta para a fila.
+MT5_REFINO_MIN_MES_PCT = 30.0   # gatilho: lucro medio mensal >= isto (% do deposito do teste)
+MT5_REFINO_ALVO_PCT = 70.0      # assertividade alvo do refino (% de meses positivos; faixa 70-80%)
+MT5_REFINO_TENTATIVAS = 3       # tentativas de afinacao antes do descarte
+
 # ------------------------------------------------------------------ motor
 N_AHEAD = 48             # barras M5 a frente na saida por tempo (48 x 5 min = 4h)
 
@@ -138,7 +151,9 @@ def default_cfg():
         mt5_opt_from=MT5_OPT_FROM, mt5_opt_to=MT5_OPT_TO,
         mt5_opt_valid_from=MT5_OPT_VALID_FROM, mt5_opt_valid_to=MT5_OPT_VALID_TO,
         mt5_opt_validar_top=MT5_OPT_VALIDAR_TOP, mt5_opt_criterion=MT5_OPT_CRITERION,
-        mt5_opt_timeout_min=MT5_OPT_TIMEOUT_MIN)
+        mt5_opt_timeout_min=MT5_OPT_TIMEOUT_MIN,
+        mt5_refino_min_mes_pct=MT5_REFINO_MIN_MES_PCT, mt5_refino_alvo_pct=MT5_REFINO_ALVO_PCT,
+        mt5_refino_tentativas=MT5_REFINO_TENTATIVAS)
 
 def new_session_seed():
     """seed aleatoria por sessao: a busca NAO repete a mesma trajetoria a cada sessao

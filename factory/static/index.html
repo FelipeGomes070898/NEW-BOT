@@ -248,6 +248,7 @@ function mt5Render(j){window.MT5J=j;const el=document.getElementById('mt5card');
  if(j.estado==='julgando'&&j.robo_atual)h+=`<div style="margin-top:4px">🤖 <b>${esc(j.robo_atual)}</b>${j.etapa==='compilando'?' · compilando o EA…':j.etapa==='testando'?' · rodando o teste em ticks reais…':''}</div>`;
  h+=`<div style="margin-top:4px">fila: <b>${j.fila||0}</b> · julgados: <b>${j.julgados||0}</b> · <span style="color:#34d399">aprovados ${j.aprovados_mt5||0}</span> · <span style="color:#f87171">reprovados ${j.reprovados_mt5||0}</span> · erros ${j.erros_mt5||0}</div>`;
  if(j.ultimo_diagnostico)h+=`<div style="margin-top:4px"><span class="warn">🧪 último diagnóstico:</span> <b>${esc(j.ultimo_diagnostico.robo)}</b> · ${esc(j.ultimo_diagnostico.veredito)} <span class="warn">(${esc(String(j.ultimo_diagnostico.quando||'').slice(0,16))})</span></div>`;
+ if(j.refino)h+=`<div style="margin-top:4px"><span class="warn">🎯 refinando:</span> <b>${esc(j.refino.robo)}</b> · tentativa <b>${esc(j.refino.tentativa)}/${esc(j.refino.de||3)}</b> <span class="warn">(afinando p/ 70–80% de meses+)</span></div>`;
  h+=mt5List(j.ultimos);
  el.innerHTML=h}
 async function mt5Poll(){try{const r=await fetch('/api/mt5/state');if(r.ok)mt5Render(await r.json())}catch(e){}setTimeout(mt5Poll,3000)}
